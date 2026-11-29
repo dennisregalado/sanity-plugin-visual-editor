@@ -134,6 +134,18 @@ export const handle = sequence(handleSanity, visualEditor.handle)
 export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
 ```
 
+The hub keeps a local copy of your dataset for instant updates. Large document types that preview pages rarely read can stay out of it, set as Worker vars (comma-separated):
+
+| Var                                 | Default                  | Effect                                                                                                 |
+| ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant` | Not bulk-loaded; a document is fetched only when a held result references it. `""` loads every type.   |
+| `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`         | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all. |
+
+```jsonc
+// wrangler.jsonc
+"vars": {"PREVIEW_HUB_ON_DEMAND_TYPES": "formSubmission", "PREVIEW_HUB_LISTEN_EXCLUDED_TYPES": "formSubmission"}
+```
+
 ## Subpath Exports
 
 | Subpath                                             | Purpose                                                                                                          |

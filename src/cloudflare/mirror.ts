@@ -16,14 +16,43 @@ interface View {
 }
 
 /**
- * Shopify-synced types make up ~21 of the dataset's ~22 MB (2026-11-23: 17,235 variants, 2,701
- * products). The mirror holds every other document, and only the products that held results
- * reference.
+ * Default on-demand types: Shopify-synced types made up ~21 of one dataset's ~22 MB (2026-11-23:
+ * 17,235 variants, 2,701 products). The mirror holds every other document, and only the products
+ * that held results reference.
  */
-const ON_DEMAND_TYPES = ['product', 'productVariant']
-const BASE_QUERY = `*[!(_type in ${JSON.stringify(ON_DEMAND_TYPES)}) && !(_id in path("_.**"))]`
-/** `/listen` filter: everything the mirror can hold. Variants never feed preview queries. */
-export const LISTEN_QUERY = '*[_type != "productVariant" && !(_id in path("_.**"))]'
+export const DEFAULT_ON_DEMAND_TYPES = ['product', 'productVariant']
+/** Default types left out of `/listen`. Variants never feed preview queries. */
+export const DEFAULT_LISTEN_EXCLUDED_TYPES = ['productVariant']
+
+export interface MirrorOptions {
+  /**
+   * Types not bulk-loaded: a document of these types is fetched only when a held result
+   * references it, then kept current. Defaults to {@link DEFAULT_ON_DEMAND_TYPES}.
+   */
+  onDemandTypes?: string[]
+  /**
+   * Types left out of `/listen` (see {@link Mirror.listenQuery}). They are on-demand too, since
+   * the mirror could not keep them current. Defaults to {@link DEFAULT_LISTEN_EXCLUDED_TYPES}.
+   */
+  listenExcludedTypes?: string[]
+}
+
+/** Parse a comma-separated type list (a Worker var). Unset → `undefined`, so defaults apply. */
+export function parseTypeList(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined
+  return value
+    .split(',')
+    .map((type) => type.trim())
+    .filter(Boolean)
+}
+
+/** `*[...]` over documents not of these types, leaving out system documents (`_.`). */
+function filterQuery(excluded: string[]): string {
+  const system = '!(_id in path("_.**"))'
+  return excluded.length
+    ? `*[!(_type in ${JSON.stringify(excluded)}) && ${system}]`
+    : `*[${system}]`
+}
 
 /** Strip the `drafts.` or `versions.<release>.` prefix so every variant maps to one ID. */
 export function baseId(id: string): string {
@@ -43,7 +72,7 @@ export class Mirror {
   #docs = new Map<string, Doc>()
   /** Base ID → release name → version document. */
   #versions = new Map<string, Map<string, Doc>>()
-  /** Base IDs of on-demand (product) documents the mirror tracks. */
+  /** Base IDs of on-demand documents the mirror tracks. */
   #tracked = new Set<string>()
   /** Base IDs known not to exist, so they are not fetched again for every evaluation. */
   #missing = new Set<string>()
@@ -57,19 +86,37 @@ export class Mirror {
   #ready: Promise<void> | null = null
   #fetchRaw: (query: string, params?: QueryParams) => Promise<unknown>
   #loaded = false
+  #onDemandTypes: Set<string>
+  #baseQuery: string
+  /** `/listen` filter: everything the mirror can hold. */
+  readonly listenQuery: string
 
-  constructor(fetchRaw: (query: string, params?: QueryParams) => Promise<unknown>) {
+  constructor(
+    fetchRaw: (query: string, params?: QueryParams) => Promise<unknown>,
+    options: MirrorOptions = {},
+  ) {
     this.#fetchRaw = fetchRaw
+    const excluded = options.listenExcludedTypes ?? DEFAULT_LISTEN_EXCLUDED_TYPES
+    this.#onDemandTypes = new Set([
+      ...(options.onDemandTypes ?? DEFAULT_ON_DEMAND_TYPES),
+      ...excluded,
+    ])
+    this.#baseQuery = filterQuery([...this.#onDemandTypes])
+    this.listenQuery = filterQuery(excluded)
+  }
+
+  #onDemand(type: string | undefined): boolean {
+    return type !== undefined && this.#onDemandTypes.has(type)
   }
 
   get loaded(): boolean {
     return this.#loaded
   }
 
-  /** Load every non-product document once. Concurrent callers share one load. */
+  /** Load every document not of an on-demand type once. Concurrent callers share one load. */
   ready(): Promise<void> {
     this.#ready ??= (async () => {
-      const docs = (await this.#fetchRaw(BASE_QUERY)) as Doc[]
+      const docs = (await this.#fetchRaw(this.#baseQuery)) as Doc[]
       for (const doc of docs) this.#put(doc)
       this.#views.clear()
       this.#loaded = true
@@ -103,7 +150,7 @@ export class Mirror {
       const base = baseId(doc._id)
       found.add(base)
       this.#put(doc)
-      if (doc._type && ON_DEMAND_TYPES.includes(doc._type)) this.#tracked.add(base)
+      if (this.#onDemand(doc._type)) this.#tracked.add(base)
     }
     for (const id of wanted) if (!found.has(id)) this.#missing.add(id)
     for (const base of found) this.#refresh(base)
@@ -111,15 +158,14 @@ export class Mirror {
 
   /**
    * Apply one `/listen` mutation (`includeResult=true`). Returns whether the mirror changed.
-   * Products the mirror does not track are ignored.
+   * On-demand documents the mirror does not track are ignored.
    */
   apply(documentId: string, result: Doc | undefined, transition: string): boolean {
     const base = baseId(documentId)
     if (transition === 'disappear' || !result) {
       if (!this.#remove(documentId)) return false
     } else {
-      const onDemand = result._type && ON_DEMAND_TYPES.includes(result._type)
-      if (onDemand && !this.#tracked.has(base)) return false
+      if (this.#onDemand(result._type) && !this.#tracked.has(base)) return false
       this.#put(result)
       this.#missing.delete(base)
     }
@@ -139,8 +185,7 @@ export class Mirror {
   overlay(doc: Doc, seq: number, now = Date.now()): boolean {
     if (!/^(drafts|versions)\./.test(doc._id)) return false
     const base = baseId(doc._id)
-    const onDemand = doc._type && ON_DEMAND_TYPES.includes(doc._type)
-    if (onDemand && !this.#tracked.has(base)) return false
+    if (this.#onDemand(doc._type) && !this.#tracked.has(base)) return false
     const current = this.#overlays.get(doc._id)
     if (current && current.seq >= seq) return false
     this.#overlays.set(doc._id, {doc, seq, at: now})
@@ -203,7 +248,7 @@ export class Mirror {
 
   /**
    * Evaluate a GROQ query against the given perspective. `->` looks documents up by ID and
-   * fetches any the mirror does not hold yet (products), so references resolve as on Sanity.
+   * fetches any the mirror does not hold yet (on-demand types), so references resolve as on Sanity.
    */
   async evaluate(query: string, params: QueryParams, perspective: string): Promise<unknown> {
     const {tree, indexes} = this.#parse(query, params)

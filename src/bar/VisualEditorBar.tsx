@@ -379,7 +379,10 @@ export function VisualEditorBar({
             )}
             <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
             {editAction && (
-              <span style={{display: 'flex'}} {...overflowWhileHovered('edit-button', setOverflow)}>
+              <span
+                style={{display: 'flex', marginLeft: 4}}
+                {...overflowWhileHovered('edit-button', setOverflow)}
+              >
                 <StudioTooltip content="Edit this page">
                   <Button
                     mode="default"

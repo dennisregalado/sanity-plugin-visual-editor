@@ -13,8 +13,8 @@ export const PANEL_WIDTH = 420
 /** Narrowest the pane resizes to; about the Studio's narrowest comfortable form. */
 export const PANEL_MIN_WIDTH = 320
 
-const WIDTH_KEY = 'sanity-preview-bar:pane-width'
-const OPEN_KEY = 'sanity-preview-bar:pane-open'
+const WIDTH_KEY = 'sanity-visual-editor:pane-width'
+const OPEN_KEY = 'sanity-visual-editor:pane-open'
 
 export function readNumber(key: string) {
   try {
@@ -74,7 +74,7 @@ export function publishedId(id: string) {
   return id.replace(/^drafts\./, '').replace(/^versions\.[^.]+\./, '')
 }
 
-/** A click-to-edit request (`sanity-preview-bar:edit`): a document and a URL-form path. */
+/** A click-to-edit request (`sanity-visual-editor:edit`): a document and a URL-form path. */
 export type EditRequest = {id: string; documentType: string; path: string}
 
 /**

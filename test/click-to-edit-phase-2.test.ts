@@ -199,29 +199,29 @@ describe('createNodeDescriber', () => {
 describe('phase 2 messages', () => {
   test('focus carries an id and a path, both empty to clear', () => {
     expect(
-      isPreviewBarMessage({type: 'sanity-preview-bar:focus', id: 'home', path: 'sections:k1'}),
+      isPreviewBarMessage({type: 'sanity-visual-editor:focus', id: 'home', path: 'sections:k1'}),
     ).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:focus', id: '', path: ''})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:focus', id: 'home'})).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:focus', id: '', path: ''})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:focus', id: 'home'})).toBe(false)
     expect(
-      isPreviewBarMessage({type: 'sanity-preview-bar:focus', id: 'a', path: 'a'.repeat(1001)}),
+      isPreviewBarMessage({type: 'sanity-visual-editor:focus', id: 'a', path: 'a'.repeat(1001)}),
     ).toBe(false)
   })
 
   test('describe carries valid nodes, at most 500', () => {
     const node = {id: 'home', type: 'page', path: 'title'}
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:describe', nodes: [node]})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:describe', nodes: [{id: 'home'}]})).toBe(
-      false,
-    )
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:describe', nodes: [node]})).toBe(true)
     expect(
-      isPreviewBarMessage({type: 'sanity-preview-bar:describe', nodes: Array(501).fill(node)}),
+      isPreviewBarMessage({type: 'sanity-visual-editor:describe', nodes: [{id: 'home'}]}),
+    ).toBe(false)
+    expect(
+      isPreviewBarMessage({type: 'sanity-visual-editor:describe', nodes: Array(501).fill(node)}),
     ).toBe(false)
   })
 
   test('labels carry an id, path, label and optional drift flag', () => {
     const labels = (items: unknown[]) =>
-      isPreviewBarMessage({type: 'sanity-preview-bar:labels', labels: items})
+      isPreviewBarMessage({type: 'sanity-visual-editor:labels', labels: items})
     expect(labels([{id: 'home', path: 'title', label: 'Title'}])).toBe(true)
     expect(labels([{id: 'home', path: 'title', label: 'Title', missing: true}])).toBe(true)
     expect(labels([{id: 'home', path: 'title', label: 7}])).toBe(false)
@@ -232,10 +232,10 @@ describe('phase 2 messages', () => {
 
 describe('the inspector', () => {
   test('messages', () => {
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:inspector', active: true})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:inspector', active: 'yes'})).toBe(false)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:inspector'})).toBe(false)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:toggle-inspector'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:inspector', active: true})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:inspector', active: 'yes'})).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:inspector'})).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:toggle-inspector'})).toBe(true)
   })
 
   test('⌘⇧I or Ctrl+Shift+I, not repeated, not with Alt', () => {

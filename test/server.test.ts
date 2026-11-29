@@ -31,7 +31,7 @@ function ctx(
   init: {method?: string; body?: unknown; origin?: string; path?: string} = {},
   overrides: Partial<PreviewContext> = {},
 ): PreviewContext {
-  const request = new Request(`${ORIGIN}${init.path ?? '/preview-bar/x'}`, {
+  const request = new Request(`${ORIGIN}${init.path ?? '/__visual-editor/x'}`, {
     method: init.method ?? 'POST',
     headers: {origin: init.origin ?? ORIGIN, 'content-type': 'application/json'},
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -53,7 +53,7 @@ describe('loadBar', () => {
     expect(data).toMatchObject({
       brand,
       studioPath: '/studio',
-      basePath: '/preview-bar',
+      basePath: '/__visual-editor',
       sharing: true,
       links: true,
       perspective: 'drafts',

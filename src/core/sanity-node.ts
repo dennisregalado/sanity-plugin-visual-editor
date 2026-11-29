@@ -149,6 +149,76 @@ export function toUrlPath(path: readonly StudioPathSegment[]): string {
   return result
 }
 
+export type SanityAttrDocument =
+  | {_id?: string | null; _type?: string | null}
+  | {id?: string | null; type?: string | null}
+  | null
+  | undefined
+
+export type SanityAttrPath = string | readonly StudioPathSegment[]
+
+export type SanityAttrOptions = {
+  /** Only emit `data-sanity` when true (e.g. `data.preview`). Default `true`. */
+  enabled?: boolean
+  base?: string
+  workspace?: string
+}
+
+export type SanityDataAttribute = {readonly 'data-sanity'?: string}
+
+/** Formats a `SanityNode` into a `data-sanity` attribute value (`id=...;type=...;path=...`). */
+export function encodeSanityNode(node: SanityNode): string {
+  const parts = [
+    `id=${encodeURIComponent(publishedDocumentId(node.id))}`,
+    `type=${encodeURIComponent(node.type)}`,
+    `path=${encodeURIComponent(node.path)}`,
+  ]
+  if (node.base) parts.push(`base=${encodeURIComponent(node.base)}`)
+  if (node.workspace) parts.push(`workspace=${encodeURIComponent(node.workspace)}`)
+  return parts.join(';')
+}
+
+/**
+ * Returns `{ 'data-sanity': '...' }` for click-to-edit overlays, or `{}` when `enabled` is `false`
+ * or `doc`/`path` is incomplete. Spread directly onto any Svelte or JSX element:
+ *
+ *     <h1 {...sanityAttr(page, 'heading', { enabled: preview })}>
+ *     <section {...sanityAttr(page, ['sections', { _key: section._key }, 'title'])}>
+ */
+export function sanityAttr(
+  doc: SanityAttrDocument,
+  path: SanityAttrPath,
+  options?: SanityAttrOptions,
+): SanityDataAttribute {
+  if (options?.enabled === false || !doc) return {}
+  const id = '_id' in doc ? doc._id : 'id' in doc ? doc.id : undefined
+  const type = '_type' in doc ? doc._type : 'type' in doc ? doc.type : undefined
+  const urlPath = typeof path === 'string' ? path : toUrlPath(path)
+  if (!id || !type || !urlPath || urlPath.length > MAX_EDIT_PATH_LENGTH) return {}
+  return {
+    [SANITY_NODE_ATTRIBUTE]: encodeSanityNode({
+      id,
+      type,
+      path: urlPath,
+      ...(options?.base ? {base: options.base} : {}),
+      ...(options?.workspace ? {workspace: options.workspace} : {}),
+    }),
+  }
+}
+
+/**
+ * Scoped `sanityAttr` bound to one document and option set:
+ *
+ *     const attr = createSanityAttr(page, { enabled: preview })
+ *     <h1 {...attr('heading')}>
+ */
+export function createSanityAttr(
+  doc: SanityAttrDocument,
+  options?: SanityAttrOptions,
+): (path: SanityAttrPath) => SanityDataAttribute {
+  return (path) => sanityAttr(doc, path, options)
+}
+
 function sameSegment(a: StudioPathSegment, b: StudioPathSegment) {
   if (typeof a === 'string' || typeof a === 'number') return a === b
   return typeof b === 'object' && a._key === b._key

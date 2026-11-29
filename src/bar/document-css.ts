@@ -42,9 +42,9 @@ export function injectStudioDocumentCss(
   document: Document,
   {transparent = false}: {transparent?: boolean} = {},
 ) {
-  if (document.getElementById('sanity-preview-bar-document')) return
+  if (document.getElementById('sanity-plugin-visual-editor-document')) return
   const style = document.createElement('style')
-  style.id = 'sanity-preview-bar-document'
+  style.id = 'sanity-plugin-visual-editor-document'
   style.textContent = transparent ? BASE_CSS + FRAME_CSS : BASE_CSS
   document.head.appendChild(style)
 }

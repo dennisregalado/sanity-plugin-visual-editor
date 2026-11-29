@@ -211,6 +211,8 @@ export function PaneResizer({
   }
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
     if (!drag.current) return
+    // A release outside the window can go unreported: no button held means the drag is over.
+    if (event.buttons === 0) return onPointerUp()
     resize.to(drag.current.width + direction * (event.clientX - drag.current.x))
   }
   function onPointerUp() {
@@ -219,6 +221,14 @@ export function PaneResizer({
     setActive(false)
     resize.end()
   }
+  const endRef = useRef(onPointerUp)
+  endRef.current = onPointerUp
+  useEffect(() => {
+    if (!active) return
+    const end = () => endRef.current()
+    window.addEventListener('blur', end)
+    return () => window.removeEventListener('blur', end)
+  }, [active])
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 64 : 16
     if (event.key === 'ArrowLeft') resize.to(width - direction * step)
@@ -241,6 +251,7 @@ export function PaneResizer({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') resize.end()
@@ -391,7 +402,7 @@ function PanelColumn({
         })
       })
       .catch((error) =>
-        console.error('sanity-preview-bar: could not load the document pane', error),
+        console.error('sanity-visual-editor: could not load the document pane', error),
       )
     return () => {
       cancelled = true
@@ -534,7 +545,7 @@ export function StudioLayer({
         onReady?.()
       })
       .catch((error) => {
-        console.error('sanity-preview-bar: could not load the Studio layer', error)
+        console.error('sanity-visual-editor: could not load the Studio layer', error)
         onError?.(error)
       })
     return () => {

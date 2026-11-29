@@ -8,7 +8,7 @@
 import ChevronDownIcon from '@sanity/icons/ChevronDown'
 import DocumentIcon from '@sanity/icons/Document'
 import HomeIcon from '@sanity/icons/Home'
-import {Box, Button, Card, Flex, Text} from '@sanity/ui'
+import {Box, Button, Card, Flex, Text, TextSkeleton} from '@sanity/ui'
 import {
   type ComponentType,
   createElement,
@@ -45,6 +45,16 @@ function PageRow({icon, title}: {icon: ReactNode; title: string}) {
   )
 }
 
+/** The label row's placeholder while the page's document or its title loads. */
+function PageRowSkeleton() {
+  return (
+    <Flex align="center" gap={2}>
+      <TextSkeleton size={1} animated radius={1} style={{width: 13}} />
+      <TextSkeleton size={1} animated radius={1} style={{width: 88}} />
+    </Flex>
+  )
+}
+
 /** A schema type's icon (a component, an element or an emoji), as the Studio draws it. */
 function TypeIcon({icon}: {icon: unknown}) {
   if (isValidElement(icon)) return icon
@@ -70,9 +80,10 @@ export function NativePagePreview({
   const {useSchema, useDocumentPreviewStore} = sanity as PreviewModule
   const schemaType = useSchema().get(document.type)
   const previewStore = useDocumentPreviewStore()
-  const [title, setTitle] = useState<string | null>(null)
+  // `undefined` until the preview store's first snapshot.
+  const [title, setTitle] = useState<string | null | undefined>(undefined)
   useEffect(() => {
-    setTitle(null)
+    setTitle(undefined)
     if (!schemaType) return
     const subscription = previewStore
       .observeForPreview({_id: document.id, _type: document.type}, schemaType)
@@ -81,6 +92,7 @@ export function NativePagePreview({
       })
     return () => subscription.unsubscribe()
   }, [previewStore, schemaType, document.id, document.type])
+  if (schemaType && title === undefined) return <PageRowSkeleton />
   return (
     <PageRow
       icon={<TypeIcon icon={schemaType?.icon} />}
@@ -98,12 +110,15 @@ export function pageFallbackTitle(path: string | null) {
 export function PagePicker({
   preview,
   path,
+  loading = false,
   onOpen,
   onHoverChange,
 }: {
   /** The page document's preview, when the page has one. */
   preview: ReactNode
   path: string | null
+  /** The page's document isn't known yet. */
+  loading?: boolean
   onOpen: () => void
   onHoverChange: (hovered: boolean) => void
 }) {
@@ -140,12 +155,15 @@ export function PagePicker({
             onClick={onOpen}
             style={{userSelect: 'none', overflow: 'hidden', minWidth: 0, cursor: 'pointer'}}
           >
-            {preview ?? (
-              <PageRow
-                icon={home ? <HomeIcon /> : <DocumentIcon />}
-                title={pageFallbackTitle(path)}
-              />
-            )}
+            {preview ??
+              (loading ? (
+                <PageRowSkeleton />
+              ) : (
+                <PageRow
+                  icon={home ? <HomeIcon /> : <DocumentIcon />}
+                  title={pageFallbackTitle(path)}
+                />
+              ))}
           </Box>
           <Button
             mode="bleed"

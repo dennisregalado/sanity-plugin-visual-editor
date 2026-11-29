@@ -8,7 +8,7 @@ import {
 describe('Visual Editor messages', () => {
   test('open-document needs an id and type; template fields are optional', () => {
     const open = (document: unknown) =>
-      isPreviewBarMessage({type: 'sanity-preview-bar:open-document', document})
+      isPreviewBarMessage({type: 'sanity-visual-editor:open-document', document})
     expect(open({id: 'page-home', type: 'page'})).toBe(true)
     expect(
       open({id: 'abc', type: 'pressArticle', template: 'pressArticle', templateParameters: {}}),
@@ -20,7 +20,10 @@ describe('Visual Editor messages', () => {
   })
 
   test('perspective selections carry a layer and string exclusions', () => {
-    for (const type of ['sanity-preview-bar:perspective', 'sanity-preview-bar:set-perspective']) {
+    for (const type of [
+      'sanity-visual-editor:perspective',
+      'sanity-visual-editor:set-perspective',
+    ]) {
       expect(isPreviewBarMessage({type, selection: {selected: 'drafts', excluded: []}})).toBe(true)
       expect(isPreviewBarMessage({type, selection: {selected: 'rABC', excluded: ['rDEF']}})).toBe(
         true,
@@ -33,20 +36,31 @@ describe('Visual Editor messages', () => {
   })
 
   test('viewport, editor state and frame paths', () => {
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:viewport', mode: 'mobile'})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:viewport', mode: 'tablet'})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:viewport', mode: 'watch'})).toBe(false)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:editor-state', open: true})).toBe(true)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:editor-state', open: 'yes'})).toBe(false)
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:frame-path', path: '/makers'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:viewport', mode: 'mobile'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:viewport', mode: 'tablet'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:viewport', mode: 'watch'})).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: true})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: 'yes'})).toBe(
+      false,
+    )
     expect(
-      isPreviewBarMessage({type: 'sanity-preview-bar:frame-path', path: 'https://evil.test/'}),
+      isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: true, toggle: true}),
+    ).toBe(true)
+    expect(
+      isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: true, toggle: 'yes'}),
+    ).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:close-editor'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:frame-path', path: '/makers'})).toBe(
+      true,
+    )
+    expect(
+      isPreviewBarMessage({type: 'sanity-visual-editor:frame-path', path: 'https://evil.test/'}),
     ).toBe(false)
   })
 
   test('the bar reads its context from the frame URL', () => {
     expect(readPreviewBarContext('?context=tool&position=top')).toBe('tool')
     expect(readPreviewBarContext('')).toBe('site')
-    expect(PREVIEW_BAR_FRAME_NAME).toBe('sanity-preview-bar-frame')
+    expect(PREVIEW_BAR_FRAME_NAME).toBe('sanity-plugin-visual-editor-frame')
   })
 })

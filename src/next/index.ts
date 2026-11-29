@@ -1,7 +1,7 @@
 /**
  * Next.js (App Router) adapter, for sites using `next-sanity`'s draft mode. Server side: route
  * handlers, the bar page's data and the short-link checks. The client components live in
- * `sanity-preview-bar/next/client`. See the README for the routes.
+ * `sanity-plugin-visual-editor/next/client`. See the README for the routes.
  *
  * Opening a short link takes two steps because a page can't set cookies while it renders:
  * `/p/[code]` checks the link (rendering the expired page with a 404 when it's gone) and redirects
@@ -25,7 +25,7 @@ import {LINK_SESSION_COOKIE} from '../server/link-session'
 const DRAFT_MODE_COOKIE = '__prerender_bypass'
 
 export type NextPreviewBarOptions = {
-  /** From `createPreviewBar` (`sanity-preview-bar/server`). */
+  /** From `createPreviewBar` (`sanity-plugin-visual-editor/server`). */
   bar: PreviewBar
   /** A server Sanity client with a read token (e.g. `client.withConfig({token})`). */
   client: PreviewClient
@@ -70,7 +70,6 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
 
   async function handle(request: Request, {params}: RouteContext) {
     const action = param((await params).action)
-    if (request.method === 'GET' && action === 'search') return bar.search(await context(request))
     if (request.method === 'GET' && action === 'document') {
       return bar.pageDocument(await context(request))
     }
@@ -95,11 +94,11 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
   }
 
   return {
-    /** `app/preview-bar/[action]/route.ts`: `export const {GET, POST} = previewBar.handlers`. */
+    /** `app/__visual-editor/[action]/route.ts`: `export const {GET, POST} = previewBar.handlers`. */
     handlers: {GET: handle, POST: handle},
 
     /**
-     * `app/preview-bar/page.tsx`: the bar's data, or a 404 outside draft mode. Pass it to
+     * `app/__visual-editor/page.tsx`: the bar's data, or a 404 outside draft mode. Pass it to
      * `<PreviewBarFrame data={…} />`.
      */
     async loadBar(): Promise<PreviewBarData> {
@@ -122,7 +121,7 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
     },
 
     /**
-     * `app/preview-bar/open/[code]/route.ts`: `export const GET = previewBar.openLink`. Turns
+     * `app/__visual-editor/open/[code]/route.ts`: `export const GET = previewBar.openLink`. Turns
      * draft mode on until the link expires, marks the session as opened from a link (so it can't
      * mint links), sets the stored perspective and redirects to the stored page; a link that has
      * gone meanwhile goes back to `/p/<code>` for the expired page.

@@ -1,11 +1,11 @@
 /**
- * `sanity-preview-bar/studio`: the Visual Editor tool for the Studio. Presentation's layout with
+ * `sanity-plugin-visual-editor/studio`: the Visual Editor tool for the Studio. Presentation's layout with
  * the preview bar on top, the site in the middle (desktop or a 375px phone) and the document pane
  * on the right. The bar's **Edit** on the site opens a page here (`visualEditor` bar option).
  *
  * ```ts
  * // sanity.config.ts
- * import {visualEditorTool} from 'sanity-preview-bar/studio'
+ * import {visualEditorTool} from 'sanity-plugin-visual-editor/studio'
  * plugins: [visualEditorTool({previewUrl: {previewMode: {enable: '/preview/enable'}}})]
  * ```
  */
@@ -18,10 +18,13 @@ import type {
   DocumentLocationsState,
   DocumentResolver,
 } from 'sanity/presentation'
+import {liveEditPlugin, type LiveEditOptions} from './live-edit'
 import {locationsInput} from './locations'
 import {VisualEditorTool, type VisualEditorToolOptions} from './VisualEditorTool'
 
-export type {VisualEditorToolOptions}
+export type {LiveEditOptions, VisualEditorToolOptions}
+export type VisualEditorOptions = VisualEditorToolOptions
+export {liveEditPlugin}
 export type {VisualEditorLocations} from './locations'
 export type {
   DocumentLocation,
@@ -61,17 +64,21 @@ function navbarFor(toolName: string) {
   }
 }
 
-export const visualEditorTool = definePlugin<VisualEditorToolOptions | void>((options) => {
+export const visualEditor = definePlugin<VisualEditorToolOptions | void>((options) => {
   const settings = options ?? {}
   const toolName = settings.name ?? 'visual-editor'
   const locations = settings.resolve?.locations
+  const liveEdit = settings.liveEdit ?? true
   return {
-    name: 'sanity-preview-bar/visual-editor',
+    name: 'sanity-plugin-visual-editor/visual-editor',
     // "Used on N pages" above every document form, as Presentation's `resolve.locations` does.
     ...(locations ? {form: {components: {input: locationsInput(locations, toolName)}}} : {}),
     ...(settings.hideStudioNavbar === false
       ? {}
       : {studio: {components: {navbar: navbarFor(toolName) as never}}}),
+    ...(liveEdit !== false
+      ? {plugins: [liveEditPlugin(liveEdit === true ? undefined : liveEdit)]}
+      : {}),
     tools: [
       {
         name: toolName,
@@ -86,3 +93,6 @@ export const visualEditorTool = definePlugin<VisualEditorToolOptions | void>((op
     ],
   }
 })
+
+/** @deprecated Use `visualEditor`. */
+export const visualEditorTool = visualEditor

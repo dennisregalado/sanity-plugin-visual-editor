@@ -136,7 +136,7 @@ function useKeepFocusedFieldInView(path: string | undefined, key: string) {
 type IntentHandler = (name: string, params: Record<string, string>) => void
 
 function noop(name: string) {
-  return () => console.warn(`sanity-preview-bar: the document pane has no "${name}"`)
+  return () => console.warn(`sanity-visual-editor: the document pane has no "${name}"`)
 }
 
 function queryString(params: PaneParams) {

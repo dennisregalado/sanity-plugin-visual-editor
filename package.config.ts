@@ -9,6 +9,7 @@ const entries = {
   './next': 'next/index',
   './next/client': 'next/client',
   './studio': 'studio/index',
+  './cloudflare': 'cloudflare/index',
 }
 
 export default defineConfig({
@@ -27,7 +28,16 @@ export default defineConfig({
   // Framework packages stay imports in the output.
   // Kept as bare specifiers: Next swaps `next/headers` and `next/navigation` for route-handler
   // builds only when they're imported by name, not as `next/navigation.js`.
-  deps: {neverBundle: [/^@sveltejs\/kit(\/.*)?$/, /^next(\/.*)?$/, /^sanity(\/.*)?$/, /^history$/]},
+  deps: {
+    neverBundle: [
+      /^@sveltejs\/kit(\/.*)?$/,
+      /^next(\/.*)?$/,
+      /^sanity(\/.*)?$/,
+      /^history$/,
+      /^cloudflare:/,
+      /^groq-js$/,
+    ],
+  },
   // No release tags (`@public`/`@beta`) on this API yet.
   tsdoc: false,
 })

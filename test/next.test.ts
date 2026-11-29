@@ -90,7 +90,7 @@ describe('createNextPreviewBar', () => {
   test('handlers dispatch by action; exit disables draft mode', async () => {
     const next = createNextPreviewBar({bar: createPreviewBar({brand: {title: 'Acme'}}), client})
     const exit = await next.handlers.POST(
-      new Request('https://shop.example/preview-bar/exit', {
+      new Request('https://shop.example/__visual-editor/exit', {
         method: 'POST',
         headers: {origin: 'https://shop.example'},
       }),
@@ -100,7 +100,7 @@ describe('createNextPreviewBar', () => {
     expect(state.disabled).toBe(1)
     expect(state.deleted).toEqual(['__sanity_preview_link'])
     const unknown = await next.handlers.GET(
-      new Request('https://shop.example/preview-bar/nope'),
+      new Request('https://shop.example/__visual-editor/nope'),
       params({action: 'nope'}),
     )
     expect(unknown.status).toBe(404)
@@ -113,7 +113,7 @@ describe('createNextPreviewBar', () => {
     const bar = createPreviewBar({brand: {title: 'Acme'}, links: {store}})
     const next = createNextPreviewBar({bar, client})
     const minted = await bar.share({
-      request: new Request('https://shop.example/preview-bar/share', {
+      request: new Request('https://shop.example/__visual-editor/share', {
         method: 'POST',
         headers: {origin: 'https://shop.example'},
         body: JSON.stringify({pathname: '/products/oil'}),
@@ -125,13 +125,16 @@ describe('createNextPreviewBar', () => {
     const code = ((await minted.json()) as {url: string}).url.split('/p/')[1]
 
     const check = await thrown(next.checkLink(code))
-    expect(check).toMatchObject({kind: 'redirect', target: `/preview-bar/open/${code}`})
+    expect(check).toMatchObject({kind: 'redirect', target: `/__visual-editor/open/${code}`})
 
     // An hour later, someone outside draft mode opens it.
     vi.setSystemTime(now + 60 * 60 * 1000)
     state.draft = false
     const open = await thrown(
-      next.openLink(new Request(`https://shop.example/preview-bar/open/${code}`), params({code})),
+      next.openLink(
+        new Request(`https://shop.example/__visual-editor/open/${code}`),
+        params({code}),
+      ),
     )
     expect(open).toMatchObject({kind: 'redirect', target: '/products/oil'})
     expect(state.enabled).toBe(1)
@@ -199,7 +202,7 @@ describe('createNextPreviewBar', () => {
     expect((await thrown(next.checkLink('AAAAAAAAAAAA'))).kind).toBe('notFound')
     const open = await thrown(
       next.openLink(
-        new Request('https://shop.example/preview-bar/open/AAAAAAAAAAAA'),
+        new Request('https://shop.example/__visual-editor/open/AAAAAAAAAAAA'),
         params({code: 'AAAAAAAAAAAA'}),
       ),
     )

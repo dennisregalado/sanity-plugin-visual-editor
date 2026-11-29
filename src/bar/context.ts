@@ -7,7 +7,7 @@ export const BarDataContext = createContext<PreviewBarData | null>(null)
 /** The bar's data: brand, Studio path, endpoints, search kinds. */
 export function useBarData() {
   const data = useContext(BarDataContext)
-  if (!data) throw new Error('sanity-preview-bar: useBarData outside the bar')
+  if (!data) throw new Error('sanity-visual-editor: useBarData outside the bar')
   return data
 }
 

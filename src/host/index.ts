@@ -18,20 +18,28 @@
  */
 import {
   isInspectorShortcut,
+  isPreviewBarFrame,
   isPreviewBarMessage,
   PREVIEW_BAR_HEIGHT,
   PREVIEW_BAR_ROUTE,
   PREVIEW_BAR_POSITION_PARAM,
   PREVIEW_PANEL_MIN_PAGE_WIDTH,
+  STUDIO_PREVIEW_PARAM,
   type PaneSide,
   type PreviewBarMessage,
   type PreviewBarPosition,
 } from '../core/protocol'
 import type {SanityNode} from '../core/sanity-node'
 import {mountClickToEdit} from './overlay'
+import {
+  subscribePreviewEvents,
+  type PreviewChange,
+  type PreviewLiveStatus,
+  type SubscribePreviewEventsOptions,
+} from './preview-events'
 
 export type PreviewBarHostOptions = {
-  /** The bar's route. Default `/preview-bar`. */
+  /** The bar's route. Default `/__visual-editor`. */
   basePath?: string
   /** Reruns the page's data in place, no reload (SvelteKit `refreshAll`, Next.js `router.refresh`). */
   refresh: () => unknown
@@ -50,6 +58,8 @@ export type PreviewBarHostOptions = {
 export type PreviewBarHost = {
   /** Tell the bar the page changed (call after every client-side navigation). */
   setPath(path: string): void
+  /** Tell the bar how the storefront is following the preview hub (toasts). */
+  setLiveStatus(status: PreviewLiveStatus): void
   destroy(): void
 }
 
@@ -69,7 +79,7 @@ function isEditable(target: EventTarget | null) {
 }
 
 function editMessage(node: SanityNode): PreviewBarMessage {
-  return {type: 'sanity-preview-bar:edit', id: node.id, documentType: node.type, path: node.path}
+  return {type: 'sanity-visual-editor:edit', id: node.id, documentType: node.type, path: node.path}
 }
 
 function currentPath() {
@@ -110,6 +120,8 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   const BAR_HEIGHT = barHeight(position)
   let path = options.path ?? currentPath()
   let destroyed = false
+  /** Last hub transport status, resent when the bar signals `ready`. */
+  let liveStatus: PreviewLiveStatus | null = null
   /** An overlay (menu, tooltip, dialog) is open: the whole frame shows and takes clicks. */
   let overlayOpen = false
   /** The document pane's width, or 0 while it's closed. */
@@ -189,30 +201,31 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
     if (event.origin !== window.location.origin || event.source !== iframe.contentWindow) return
     if (!isPreviewBarMessage(event.data)) return
     switch (event.data.type) {
-      case 'sanity-preview-bar:ready':
-        post({type: 'sanity-preview-bar:path', path})
+      case 'sanity-visual-editor:ready':
+        post({type: 'sanity-visual-editor:path', path})
+        if (liveStatus) post({type: 'sanity-visual-editor:live-status', status: liveStatus})
         break
-      case 'sanity-preview-bar:hide':
+      case 'sanity-visual-editor:hide':
         hide()
         break
       // While a menu, tooltip or dialog is open the transparent frame stops being clipped so it
       // can draw above the bar; a click outside lands in the frame and closes it.
-      case 'sanity-preview-bar:menu':
+      case 'sanity-visual-editor:menu':
         overlayOpen = event.data.open
         layout()
         break
-      case 'sanity-preview-bar:panel':
+      case 'sanity-visual-editor:panel':
         panelWidth = event.data.open ? Math.min(event.data.width, window.innerWidth) : 0
         panelSide = event.data.side
         layout()
         break
-      case 'sanity-preview-bar:navigate':
+      case 'sanity-visual-editor:navigate':
         void options.navigate(event.data.href)
         break
-      case 'sanity-preview-bar:refresh':
+      case 'sanity-visual-editor:refresh':
         Promise.resolve()
           .then(() => options.refresh())
-          .finally(() => post({type: 'sanity-preview-bar:refreshed'}))
+          .finally(() => post({type: 'sanity-visual-editor:refreshed'}))
         break
     }
   }
@@ -223,13 +236,13 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
     const key = event.key.toLowerCase()
     if ((event.metaKey || event.ctrlKey) && key === 'k') {
       event.preventDefault()
-      post({type: 'sanity-preview-bar:search'})
+      post({type: 'sanity-visual-editor:search'})
       return
     }
     if (key !== 'e' || event.metaKey || event.ctrlKey || event.altKey) return
     if (event.repeat || event.isComposing || event.defaultPrevented || isEditable(event.target))
       return
-    post({type: 'sanity-preview-bar:pane'})
+    post({type: 'sanity-visual-editor:pane'})
   }
 
   function onResize() {
@@ -256,7 +269,11 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
     setPath(next) {
       path = next
       // Before the bar's `ready` this posts into an empty frame and is dropped; `ready` resends it.
-      post({type: 'sanity-preview-bar:path', path})
+      post({type: 'sanity-visual-editor:path', path})
+    },
+    setLiveStatus(status) {
+      liveStatus = status
+      post({type: 'sanity-visual-editor:live-status', status})
     },
     destroy,
   }
@@ -296,24 +313,24 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
     if (event.origin !== window.location.origin || event.source !== window.parent) return
     if (!isPreviewBarMessage(event.data)) return
     switch (event.data.type) {
-      case 'sanity-preview-bar:ready':
-        post({type: 'sanity-preview-bar:frame-path', path})
+      case 'sanity-visual-editor:ready':
+        post({type: 'sanity-visual-editor:frame-path', path})
         break
-      case 'sanity-preview-bar:navigate':
+      case 'sanity-visual-editor:navigate':
         void options.navigate(event.data.href)
         break
-      case 'sanity-preview-bar:refresh':
+      case 'sanity-visual-editor:refresh':
         Promise.resolve()
           .then(() => options.refresh())
-          .finally(() => post({type: 'sanity-preview-bar:refreshed'}))
+          .finally(() => post({type: 'sanity-visual-editor:refreshed'}))
         break
-      case 'sanity-preview-bar:inspector':
+      case 'sanity-visual-editor:inspector':
         clickToEdit?.setActive(event.data.active)
         break
-      case 'sanity-preview-bar:labels':
+      case 'sanity-visual-editor:labels':
         clickToEdit?.setLabels(event.data.labels)
         break
-      case 'sanity-preview-bar:focus':
+      case 'sanity-visual-editor:focus':
         clickToEdit?.setFocus(event.data)
         break
     }
@@ -323,7 +340,7 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
   function onKeyDown(event: KeyboardEvent) {
     if (!isInspectorShortcut(event)) return
     event.preventDefault()
-    post({type: 'sanity-preview-bar:toggle-inspector'})
+    post({type: 'sanity-visual-editor:toggle-inspector'})
   }
 
   // Off until the tool says the inspector is on (it does after every page load).
@@ -333,17 +350,20 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
       : mountClickToEdit({
           active: false,
           onEdit: (node) => post(editMessage(node)),
-          onDescribe: (nodes) => post({type: 'sanity-preview-bar:describe', nodes}),
+          onDescribe: (nodes) => post({type: 'sanity-visual-editor:describe', nodes}),
         })
 
   window.addEventListener('message', onMessage)
   if (clickToEdit) window.addEventListener('keydown', onKeyDown)
-  post({type: 'sanity-preview-bar:frame-path', path})
+  post({type: 'sanity-visual-editor:frame-path', path})
 
   return {
     setPath(next) {
       path = next
-      if (!destroyed) post({type: 'sanity-preview-bar:frame-path', path})
+      if (!destroyed) post({type: 'sanity-visual-editor:frame-path', path})
+    },
+    setLiveStatus(status) {
+      if (!destroyed) post({type: 'sanity-visual-editor:live-status', status})
     },
     destroy() {
       destroyed = true
@@ -354,7 +374,71 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
   }
 }
 
-export {isPreviewBarFrame} from '../core/protocol'
+export type ConnectVisualEditorOptions = PreviewBarHostOptions &
+  SubscribePreviewEventsOptions & {
+    /** Whether preview mode is active on the current page. */
+    enabled: boolean
+    /** Set `false` to skip subscribing to realtime preview hub events. Default `true`. */
+    live?: boolean
+    /** Called when realtime hub events arrive; defaults to calling `refresh()`. */
+    onLiveChange?: (change: PreviewChange) => void
+  }
+
+/**
+ * One-call storefront entry point: automatically skips non-preview pages, `?studio-preview`
+ * thumbnails, and third-party iframes; mounts `mountPreviewBarFrame` inside the Studio Visual
+ * Editor or `mountPreviewBarHost` in the top window; and subscribes to realtime preview events.
+ */
+export function connectVisualEditor(options: ConnectVisualEditorOptions): PreviewBarHost {
+  const {
+    enabled,
+    live = true,
+    onLiveChange,
+    socketPath,
+    eventsPath,
+    onStatus,
+    ...hostOptions
+  } = options
+  const frame = isPreviewBarFrame()
+  const studioPreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has(STUDIO_PREVIEW_PARAM)
+  if (!enabled || studioPreview || (!isTopWindow() && !frame)) {
+    return {setPath() {}, setLiveStatus() {}, destroy() {}}
+  }
+  const host = frame ? mountPreviewBarFrame(hostOptions) : mountPreviewBarHost(hostOptions)
+  const stopLive =
+    live !== false
+      ? subscribePreviewEvents(
+          (change) => {
+            if (onLiveChange) onLiveChange(change)
+            else void hostOptions.refresh()
+          },
+          {
+            socketPath,
+            eventsPath,
+            onStatus(status) {
+              host.setLiveStatus(status)
+              onStatus?.(status)
+            },
+          },
+        )
+      : undefined
+  return {
+    setPath(next) {
+      host.setPath(next)
+    },
+    setLiveStatus(status) {
+      host.setLiveStatus(status)
+    },
+    destroy() {
+      stopLive?.()
+      host.destroy()
+    },
+  }
+}
+
+export {isPreviewBarFrame, STUDIO_PREVIEW_PARAM} from '../core/protocol'
 export {
   findSanityTarget,
   mountClickToEdit,
@@ -362,3 +446,11 @@ export {
   type ClickToEditOptions,
   type SanityTarget,
 } from './overlay'
+export {
+  PREVIEW_EVENTS_PATH,
+  PREVIEW_SOCKET_PATH,
+  subscribePreviewEvents,
+  type PreviewChange,
+  type PreviewLiveStatus,
+  type SubscribePreviewEventsOptions,
+} from './preview-events'

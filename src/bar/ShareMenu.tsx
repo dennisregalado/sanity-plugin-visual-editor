@@ -2,7 +2,7 @@
  * Presentation's share menu (`SharePreviewMenu`, `sanity@6.23`), in the bar: the "Share this
  * preview" switch, a QR code to open the preview on a phone, and "Copy preview link". The same
  * layout, copy and sizes; the link is the bar's own short `/p/<code>` link (minted by
- * `/preview-bar/share`, stored in KV, 2 days) instead of Presentation's URL with the secret in it.
+ * `/__visual-editor/share`, stored in KV, 2 days) instead of Presentation's URL with the secret in it.
  *
  * The switch is Sanity's preview sharing setting (`enablePreviewAccessSharing` /
  * `disablePreviewAccessSharing` from `@sanity/preview-url-secret`, as Presentation toggles it):
@@ -97,7 +97,7 @@ function PreviewQrCode({url}: {url: string}) {
 }
 
 /** The sharing secret's `source`: the tool that toggled it. */
-const SHARING_SOURCE = 'sanity-preview-bar/visual-editor'
+const SHARING_SOURCE = 'sanity-plugin-visual-editor/visual-editor'
 
 export function ShareMenu({
   sharing: initialSharing,

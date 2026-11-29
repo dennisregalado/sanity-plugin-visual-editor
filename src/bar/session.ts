@@ -121,7 +121,11 @@ export function openStudioSignIn(
   check: () => Promise<boolean>,
   onDone: () => void,
 ): () => void {
-  const popup = window.open(studioPath, 'sanity-preview-bar-sign-in', 'popup,width=480,height=720')
+  const popup = window.open(
+    studioPath,
+    'sanity-plugin-visual-editor-sign-in',
+    'popup,width=480,height=720',
+  )
   if (!popup) {
     window.open(studioPath, '_blank')
     onDone()

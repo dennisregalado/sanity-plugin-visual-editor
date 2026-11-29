@@ -277,4 +277,39 @@ describe('PreviewHub', () => {
     await until(async () => (await entry()).local === 'ok')
     expect((await entry()).mismatches).toBe(0)
   }, 15_000)
+  test('a long poll returns the changed results and labels, like a WebSocket push', async () => {
+    const {sanity, hub} = setup()
+    await hub.query(QUERY, {}, 'getPage')
+    const poll = async (after?: string) => {
+      const url = new URL('https://hub/events')
+      if (after) url.searchParams.set('after', after)
+      return (await (await hub.fetch(new Request(url))).json()) as {
+        cursor: string
+        events: {
+          keys: string[]
+          results?: Record<string, unknown>
+          labels?: Record<string, string[]>
+        }[]
+      }
+    }
+    const {cursor} = await poll()
+
+    // Two changes to the same query before the tab polls again.
+    sanity.docs = [{_id: 'home', _type: 'page', title: 'Home 2'}]
+    sanity.sendTags(['s1'])
+    await until(() => sanity.queries === 2)
+    await sleep(50)
+    sanity.docs = [{_id: 'home', _type: 'page', title: 'Home 3'}]
+    sanity.sendTags(['s1'])
+    await until(() => sanity.queries === 3)
+
+    const {events} = await poll(cursor)
+    expect(events).toHaveLength(2)
+    const [key] = events[1].keys
+    expect(events[0].keys).toEqual([key])
+    // The current result goes on the last event naming the key; the earlier one carries none.
+    expect(events[0]).toMatchObject({results: {}, labels: {}})
+    expect(events[1].results).toEqual({[key]: [{_id: 'home', title: 'Home 3'}]})
+    expect(events[1].labels).toEqual({[key]: ['getPage']})
+  })
 })

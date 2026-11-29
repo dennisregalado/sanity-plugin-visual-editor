@@ -70,11 +70,12 @@ export interface PreviewInvalidation {
   /** Which path found the change: local evaluation, the delayed re-evaluation or a refetch. */
   source: 'local' | 'rest' | 'sweep'
   /**
-   * The changed results, by key, so a tab can show them without asking again. Only on WebSocket
-   * messages (the log keeps keys alone), and only for results under {@link MAX_PUSH_BYTES}.
+   * The changed results, by key, so a tab can show them without asking again. Only for results
+   * under {@link MAX_PUSH_BYTES}. Events a tab catches up on (a long poll, or a reconnecting
+   * WebSocket) carry each key's current result, on the last event that names the key.
    */
   results?: Record<string, unknown>
-  /** The storefront remote queries that read each changed key (WebSocket messages only). */
+  /** The storefront remote queries that read each changed key. */
   labels?: Record<string, string[]>
 }
 
@@ -350,7 +351,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     })
     if (!edits) {
       const missed = this.#since(new URL(request.url).searchParams.get('after'))
-      server.send(JSON.stringify(missed ?? {cursor: `${this.#epoch}:${this.#seq}`, events: []}))
+      const message = missed ? this.#withPayloads(missed) : null
+      server.send(JSON.stringify(message ?? {cursor: `${this.#epoch}:${this.#seq}`, events: []}))
     }
     return new Response(null, {status: 101, webSocket: client} as ResponseInit)
   }
@@ -395,7 +397,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       const deadline = Date.now() + POLL_TIMEOUT_MS
       while (!request.signal?.aborted) {
         const message = this.#since(after)
-        if (message) return json(message)
+        if (message) return json(this.#withPayloads(message))
         const left = deadline - Date.now()
         if (left <= 0) break
         await new Promise<void>((resolve) => {
@@ -934,19 +936,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       for (const wake of [...this.#waiters]) wake()
       return
     }
-    const results: Record<string, unknown> = {}
-    const labels: Record<string, string[]> = {}
-    for (const key of changed) {
-      const names = this.#labels.get(key)
-      if (names?.size) labels[key] = [...names]
-      const entry = this.#entries.get(key)
-      if (!entry) continue
-      const json = JSON.stringify(entry.result ?? null)
-      if (json.length <= MAX_PUSH_BYTES) results[key] = entry.result ?? null
-    }
     const message = JSON.stringify({
       cursor: `${this.#epoch}:${seq}`,
-      events: [{...chunk, results, labels}],
+      events: [{...chunk, ...this.#payload(changed)}],
     })
     for (const socket of this.#sockets) {
       try {
@@ -956,6 +948,38 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       }
     }
     for (const wake of [...this.#waiters]) wake()
+  }
+
+  /** The current results (under {@link MAX_PUSH_BYTES}) and labels of changed keys. */
+  #payload(keys: string[]): Required<Pick<PreviewInvalidation, 'results' | 'labels'>> {
+    const results: Record<string, unknown> = {}
+    const labels: Record<string, string[]> = {}
+    for (const key of keys) {
+      const names = this.#labels.get(key)
+      if (names?.size) labels[key] = [...names]
+      const entry = this.#entries.get(key)
+      if (!entry) continue
+      const json = JSON.stringify(entry.result ?? null)
+      if (json.length <= MAX_PUSH_BYTES) results[key] = entry.result ?? null
+    }
+    return {results, labels}
+  }
+
+  /**
+   * Logged events (keys alone) with payloads, for a tab catching up. Each key's current result
+   * and labels go on the last event that names it: a tab applies events in order, and a later
+   * event supersedes an earlier one. The log's events are not modified.
+   */
+  #withPayloads(message: EventsMessage): EventsMessage {
+    const seen = new Set<string>()
+    const events: PreviewInvalidation[] = []
+    for (let i = message.events.length - 1; i >= 0; i--) {
+      const event = message.events[i]
+      const keys = event.keys.filter((key) => !seen.has(key))
+      for (const key of keys) seen.add(key)
+      events.unshift({...event, ...this.#payload(keys)})
+    }
+    return {...message, events}
   }
 
   #touch() {

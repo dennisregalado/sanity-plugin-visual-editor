@@ -1,6 +1,6 @@
 /**
  * Short, expiring preview links (`/p/<code>`), like Shopify's "Share preview". The preview bar asks
- * `/preview-bar/share` for one while Presentation's "Share this preview" is on; opening it sets the
+ * `/__visual-editor/share` for one while Presentation's "Share this preview" is on; opening it sets the
  * preview cookies and redirects to the stored page. A `PreviewLinkStore` (Workers KV,
  * or anything with a TTL) holds `code → { pathname, perspective, createdAt }`, so no secret ever
  * appears in the URL. The store should expire the entry on its own; the server also checks
@@ -152,7 +152,7 @@ export const MIN_LINK_TTL_SECONDS = 60
 export function assertLinkTtl(ttlSeconds: number): number {
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < MIN_LINK_TTL_SECONDS) {
     throw new Error(
-      `sanity-preview-bar: links.ttlSeconds must be a whole number of seconds, at least ${MIN_LINK_TTL_SECONDS} (got ${String(ttlSeconds)})`,
+      `sanity-visual-editor: links.ttlSeconds must be a whole number of seconds, at least ${MIN_LINK_TTL_SECONDS} (got ${String(ttlSeconds)})`,
     )
   }
   return ttlSeconds
@@ -162,11 +162,11 @@ export function assertLinkTtl(ttlSeconds: number): number {
 export function kvStore(namespace: KVNamespaceLike | undefined | null): PreviewLinkStore {
   return {
     async get(key) {
-      if (!namespace) throw new Error('sanity-preview-bar: the KV namespace binding is missing')
+      if (!namespace) throw new Error('sanity-visual-editor: the KV namespace binding is missing')
       return namespace.get(key, 'json')
     },
     async put(key, value, ttlSeconds) {
-      if (!namespace) throw new Error('sanity-preview-bar: the KV namespace binding is missing')
+      if (!namespace) throw new Error('sanity-visual-editor: the KV namespace binding is missing')
       await namespace.put(key, JSON.stringify(value), {expirationTtl: assertLinkTtl(ttlSeconds)})
     },
   }

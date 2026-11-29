@@ -67,7 +67,7 @@ export type SanityTarget = {element: Element; node: SanityNode}
 const SELECTOR = `[${SANITY_NODE_ATTRIBUTE}]`
 /** One below the bar's wrapper (`2147483000`). */
 const OVERLAY_Z_INDEX = 2147482999
-const OVERLAY_TAG = 'sanity-preview-bar-overlay'
+const OVERLAY_TAG = 'sanity-plugin-visual-editor-overlay'
 /** Frames the boxes must hold still before the loop stops (smooth scrolling, transitions). */
 const SETTLE_FRAMES = 20
 /** Ancestors shown in the label's breadcrumb. */
@@ -341,7 +341,7 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
       if (warned.has(key)) continue
       warned.add(key)
       console.warn(
-        `sanity-preview-bar: data-sanity path "${target.node.path}" not found in ${target.node.type} "${target.node.id}"`,
+        `sanity-visual-editor: data-sanity path "${target.node.path}" not found in ${target.node.type} "${target.node.id}"`,
         target.element,
       )
     }

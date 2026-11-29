@@ -4,7 +4,7 @@ import {afterEach, describe, expect, test, vi} from 'vitest'
 import {RELEASES_QUERY} from '../src/core/perspective'
 import {memoryStore} from '../src/core/preview-links'
 import {createPreviewBar, type PreviewClient} from '../src/server'
-import {createSvelteKitPreviewBar} from '../src/sveltekit'
+import {createSvelteKitPreviewBar, createSvelteKitVisualEditor} from '../src/sveltekit'
 
 const ORIGIN = 'https://shop.example'
 const SECRET = 'master-preview-secret'
@@ -165,5 +165,49 @@ describe('createSvelteKitPreviewBar short links', () => {
       '__sanity_preview_link',
     ])
     await expect(kit.openLink(fakeEvent(`/p/${code}`).event)).rejects.toThrow(/previewBar\.handle/)
+  })
+})
+
+describe('createSvelteKitVisualEditor short links', () => {
+  test('the handle opens a link without the secret, and the session previews but cannot share', async () => {
+    vi.useFakeTimers({now: Date.parse('2026-11-13T12:00:00Z'), toFake: ['Date']})
+    const editor = createSvelteKitVisualEditor({
+      brand: {title: 'Acme'},
+      links: {store: memoryStore()},
+      secret: SECRET,
+    })
+    const shareInit = {method: 'POST', headers: {origin: ORIGIN}}
+    const minted = fakeEvent(
+      '/__visual-editor/share',
+      new Map([['__sanity_preview', {value: SECRET}]]),
+      {
+        ...shareInit,
+        body: JSON.stringify({pathname: '/products/oil'}),
+      },
+    )
+    const shared = await editor.handle({event: minted.event, resolve})
+    const code = ((await shared.json()) as {url: string}).url.split('/p/')[1]
+
+    const opened = await editor.handle({event: fakeEvent(`/p/${code}`).event, resolve})
+    expect(opened.status).toBe(307)
+    expect(opened.headers.get('location')).toBe('/products/oil')
+    const cookies = opened.headers.getSetCookie()
+    expect(cookies.some((cookie) => cookie.startsWith('__sanity_preview='))).toBe(false)
+    for (const cookie of cookies) expect(cookie).not.toContain(SECRET)
+    const link = cookies.find((cookie) => cookie.startsWith('__sanity_preview_link='))!
+    expect(link).toContain('Max-Age=172800')
+    const jar = new Map([
+      ['__sanity_preview_link', {value: decodeURIComponent(link.split(/[=;]/)[1])}],
+    ])
+
+    const page = fakeEvent('/products/oil', jar)
+    await editor.handle({event: page.event, resolve})
+    expect(sanityOf(page.event).previewEnabled).toBe(true)
+
+    const reshare = fakeEvent('/__visual-editor/share', jar, {
+      ...shareInit,
+      body: '{"pathname":"/"}',
+    })
+    expect((await editor.handle({event: reshare.event, resolve})).status).toBe(403)
   })
 })

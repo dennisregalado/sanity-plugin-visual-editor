@@ -67,17 +67,17 @@ describe('the shared check guards every path input', () => {
     'normalizePreviewPathname and protocol messages reject %s',
     (_label, value) => {
       expect(normalizePreviewPathname(value)).toBeNull()
-      for (const type of ['sanity-preview-bar:path', 'sanity-preview-bar:frame-path']) {
+      for (const type of ['sanity-visual-editor:path', 'sanity-visual-editor:frame-path']) {
         expect(isPreviewBarMessage({type, path: value})).toBe(false)
       }
-      expect(isPreviewBarMessage({type: 'sanity-preview-bar:navigate', href: value})).toBe(false)
+      expect(isPreviewBarMessage({type: 'sanity-visual-editor:navigate', href: value})).toBe(false)
     },
   )
 
   test('protocol messages still take ordinary paths', () => {
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:navigate', href: '/products/a'})).toBe(
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:navigate', href: '/products/a'})).toBe(
       true,
     )
-    expect(isPreviewBarMessage({type: 'sanity-preview-bar:frame-path', path: '/?q=1'})).toBe(true)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:frame-path', path: '/?q=1'})).toBe(true)
   })
 })

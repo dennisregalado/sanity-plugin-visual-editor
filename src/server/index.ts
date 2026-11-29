@@ -1,27 +1,13 @@
 /**
  * The bar's server side, framework-neutral: each handler takes a web `Request` plus the request's
- * preview state and returns a web `Response`. Framework adapters (`sanity-preview-bar/sveltekit`,
+ * preview state and returns a web `Response`. Framework adapters (`sanity-plugin-visual-editor/sveltekit`,
  * later `/next`) supply that state and the one thing that differs per framework: turning preview
  * mode on and off.
  */
 import {fetchSharedAccessQuery} from '@sanity/preview-url-secret/constants'
 
 import type {PreviewBarBrand, PreviewBarData} from '../core/data'
-import {
-  buildSearchQuery,
-  documentResult,
-  parseKinds,
-  parseSort,
-  prefixLast,
-  ROUTE_KIND,
-  routeResults,
-  SEARCH_PAGE_SIZE,
-  type SearchConfig,
-  type SearchDocument,
-  searchKinds,
-  type SearchResult,
-  versionIds,
-} from '../core/link-search'
+import {type SearchConfig, searchKinds} from '../core/link-search'
 import {
   activeReleases,
   DRAFTS,
@@ -57,7 +43,7 @@ export type PreviewBarOptions = {
   studioPath?: string
   /** The Sanity project ID for the workspace menu's links. Default: the client's `projectId`. */
   projectId?: string
-  /** The bar's route. Default `/preview-bar`. */
+  /** The bar's route. Default `/__visual-editor`. */
   basePath?: string
   /**
    * Which document each page shows: the Studio Presentation tool's `resolve.mainDocuments` list
@@ -188,7 +174,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
   const ttlSeconds = links ? assertLinkTtl(links.ttlSeconds ?? PREVIEW_LINK_TTL_SECONDS) : 0
 
   function store() {
-    if (!links) throw new Error('sanity-preview-bar: short links are not configured')
+    if (!links) throw new Error('sanity-visual-editor: short links are not configured')
     return typeof links.store === 'function' ? links.store() : links.store
   }
 
@@ -204,11 +190,11 @@ export function createPreviewBar(options: PreviewBarOptions) {
         : Promise.resolve(null),
     ])
     if (releasesResult.status === 'rejected') {
-      console.error('sanity-preview-bar: could not load content releases', releasesResult.reason)
+      console.error('sanity-visual-editor: could not load content releases', releasesResult.reason)
     }
     if (shareSecretResult.status === 'rejected') {
       console.error(
-        'sanity-preview-bar: could not read the preview share secret',
+        'sanity-visual-editor: could not read the preview share secret',
         shareSecretResult.reason,
       )
     }
@@ -246,7 +232,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
       try {
         releases = activeReleases(await fetchReleases(ctx.client))
       } catch (error) {
-        console.error('sanity-preview-bar: could not load content releases', error)
+        console.error('sanity-visual-editor: could not load content releases', error)
         return status(503, 'Could not load content releases')
       }
     }
@@ -347,49 +333,6 @@ export function createPreviewBar(options: PreviewBarOptions) {
     })
   }
 
-  /** GET `?q=&kinds=&sort=&offset=`: `{ results, nextOffset }`. Fixed routes come first. */
-  async function searchLinks(ctx: PreviewContext): Promise<Response> {
-    if (!ctx.previewEnabled || !search) return status(404, 'Not found')
-    const url = new URL(ctx.request.url)
-    const raw = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
-    const kinds = parseKinds(search, url.searchParams.get('kinds'))
-    const sort = parseSort(url.searchParams.get('sort'))
-    const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0)
-    const types = kinds.filter((kind) => kind !== ROUTE_KIND)
-
-    const results: SearchResult[] =
-      offset === 0 && kinds.includes(ROUTE_KIND) ? routeResults(search, raw) : []
-    let nextOffset: number | null = null
-
-    if (types.length > 0) {
-      // The request's own perspective (drafts, published or a release stack), without stega.
-      const client = ctx.client.withConfig({
-        perspective: ctx.perspective,
-        stega: false,
-        useCdn: false,
-      })
-      const docs = await client.fetch<SearchDocument[]>(
-        buildSearchQuery({config: search, types, hasQuery: raw.length > 0, sort}),
-        {types, q: prefixLast(raw), raw, start: offset, end: offset + SEARCH_PAGE_SIZE},
-        {tag: 'preview-bar.search'},
-      )
-      // One raw lookup for which published and draft IDs exist, so rows show both indicators.
-      const existing = new Set(
-        docs.length
-          ? await rawClient(ctx.client).fetch<string[]>('*[_id in $ids]._id', {
-              ids: versionIds(docs),
-            })
-          : [],
-      )
-      for (const doc of docs) {
-        const result = documentResult(search, doc, existing)
-        if (result) results.push(result)
-      }
-      if (docs.length === SEARCH_PAGE_SIZE) nextOffset = offset + SEARCH_PAGE_SIZE
-    }
-    return json({results, nextOffset})
-  }
-
   /**
    * POST `{ pathname }`: mints a short link while Presentation's "Share this preview" is on (409
    * when it is off). The store holds the page and perspective, never a secret. 403 for a session
@@ -414,7 +357,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
     try {
       await store().put(link.key, link.value, link.ttlSeconds)
     } catch (err) {
-      console.error('sanity-preview-bar: could not store a preview link', err)
+      console.error('sanity-visual-editor: could not store a preview link', err)
       return status(503, 'Preview links are not configured')
     }
     return json({url: new URL(link.path, ctx.request.url).href, expiresAt: link.expiresAt})
@@ -464,7 +407,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
     try {
       stored = await store().get(previewLinkKey(code))
     } catch (err) {
-      console.error('sanity-preview-bar: could not read a preview link', err)
+      console.error('sanity-visual-editor: could not read a preview link', err)
       return {status: 503}
     }
     const link = parsePreviewLinkValue(stored)
@@ -487,7 +430,6 @@ export function createPreviewBar(options: PreviewBarOptions) {
     loadBar,
     perspective,
     exit,
-    search: searchLinks,
     resolveHref,
     pageDocument,
     share,
@@ -497,8 +439,13 @@ export function createPreviewBar(options: PreviewBarOptions) {
 
 export type PreviewBar = ReturnType<typeof createPreviewBar>
 
+export const createVisualEditor = createPreviewBar
+export type VisualEditor = PreviewBar
+
 export {kvStore, memoryStore} from '../core/preview-links'
 export {LINK_SESSION_COOKIE, signLinkSession, verifyLinkSession} from './link-session'
 export type {KVNamespaceLike, PreviewLinkStore} from '../core/preview-links'
 export type {SearchConfig, SearchDocumentType, SearchRoute} from '../core/link-search'
 export type {PreviewBarBrand, PreviewBarData} from '../core/data'
+export * from './preview-hub'
+export * from './link-error-html'

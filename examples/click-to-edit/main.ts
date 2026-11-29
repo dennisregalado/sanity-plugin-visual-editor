@@ -93,7 +93,7 @@ const describe = createNodeDescriber({get: (name) => types[name]}, async (ids) =
 const clickToEdit = mountClickToEdit({
   onEdit(node) {
     const message: PreviewBarMessage = {
-      type: 'sanity-preview-bar:edit',
+      type: 'sanity-visual-editor:edit',
       id: node.id,
       documentType: node.type,
       path: node.path,

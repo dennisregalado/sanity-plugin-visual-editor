@@ -1,7 +1,7 @@
 {
-  "name": "sanity-preview-bar",
-  "version": "0.9.0",
-  "description": "A Shopify-style Sanity preview bar for SvelteKit and Next.js: the Studio's perspective switcher, short expiring preview links and link search, built with @sanity/ui.",
+  "name": "sanity-plugin-visual-editor",
+  "version": "1.0.0",
+  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit and Next.js.",
   "keywords": [
     "sanity",
     "preview",
@@ -11,13 +11,13 @@
     "sveltekit",
     "nextjs"
   ],
-  "homepage": "https://github.com/dennisregalado/sanity-preview-bar#readme",
+  "homepage": "https://github.com/dennisregalado/sanity-plugin-visual-editor#readme",
   "bugs": {
-    "url": "https://github.com/dennisregalado/sanity-preview-bar/issues"
+    "url": "https://github.com/dennisregalado/sanity-plugin-visual-editor/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dennisregalado/sanity-preview-bar.git"
+    "url": "git+https://github.com/dennisregalado/sanity-plugin-visual-editor.git"
   },
   "license": "MIT",
   "author": "Dennis Regalado <dennis@baggy.studio>",
@@ -56,12 +56,17 @@
       "source": "./src/studio/index.ts",
       "default": "./dist/studio.js"
     },
+    "./cloudflare": {
+      "source": "./src/cloudflare/index.ts",
+      "default": "./dist/cloudflare.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
   "browserslist": "extends @sanity/browserslist-config",
   "files": [
-    "dist"
+    "dist",
+    "TESTING.md"
   ],
   "scripts": {
     "build": "pkg-utils build --strict --check --clean",
@@ -77,7 +82,6 @@
     "@sanity/logos": "^2.2.6",
     "@sanity/preview-url-secret": "^4.1.5",
     "@sanity/ui": "^4.4.12",
-    "@tanstack/react-virtual": "^3.14.26",
     "motion": "^14.14.0",
     "qrcode.react": "^4.2.0"
   },
@@ -99,7 +103,9 @@
     "vitest": "^5.1.0"
   },
   "peerDependencies": {
+    "@portabletext/editor": "^5 || ^6 || ^7 || ^8",
     "@sveltejs/kit": "^2 || ^3",
+    "groq-js": "^2",
     "history": "^5",
     "next": "^15 || ^16",
     "react": "^18 || ^19",
@@ -108,7 +114,13 @@
     "styled-components": "^6.1"
   },
   "peerDependenciesMeta": {
+    "@portabletext/editor": {
+      "optional": true
+    },
     "@sveltejs/kit": {
+      "optional": true
+    },
+    "groq-js": {
       "optional": true
     },
     "next": {
@@ -134,6 +146,7 @@
       "./next": "./dist/next.js",
       "./next/client": "./dist/next-client.js",
       "./studio": "./dist/studio.js",
+      "./cloudflare": "./dist/cloudflare.js",
       "./package.json": "./package.json"
     }
   }

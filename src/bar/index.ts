@@ -1,5 +1,7 @@
 export {
   mountPreviewBar,
+  SitePreviewBar,
+  VisualEditorBar,
   type DocumentPaneOptions,
   type PreviewBarData,
   type PreviewBarOptions,

@@ -121,7 +121,7 @@ describe('labels', () => {
 
 describe('the edit message', () => {
   const edit = (fields: Record<string, unknown>) =>
-    isPreviewBarMessage({type: 'sanity-preview-bar:edit', ...fields})
+    isPreviewBarMessage({type: 'sanity-visual-editor:edit', ...fields})
 
   test('needs a non-empty id, document type and path', () => {
     expect(edit({id: 'page-home', documentType: 'page', path: 'sections:k1.heading'})).toBe(true)

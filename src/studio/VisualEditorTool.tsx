@@ -4,7 +4,7 @@
  * (framed under `PREVIEW_BAR_FRAME_NAME`, at desktop width or as a 375px phone) fills the middle,
  * and the Studio's own document pane sits on the right.
  *
- * The tool is the bar's host, through the same `sanity-preview-bar:*` messages the site's host
+ * The tool is the bar's host, through the same `sanity-visual-editor:*` messages the site's host
  * uses (in process, no frame), and talks to the framed site's `mountPreviewBarFrame`: paths,
  * refreshes after a perspective switch, navigation from search. The site is framed on its origin,
  * which must be this Studio's origin (an embedded Studio). The bar's data comes from the Studio
@@ -27,7 +27,9 @@ import {useRouter} from 'sanity/router'
 import {DocumentPane, PaneLayout, PaneRouterContext, StructureToolProvider} from 'sanity/structure'
 import {DocumentPanel, type PanelEntry, type StructureModule} from '../bar/DocumentPanel'
 import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
+import type {MoreMenuOptions} from '../bar/shell'
 import {useStudioBarData} from './studio-bar-data'
+import type {LiveEditOptions} from './live-edit'
 import type {VisualEditorLocations} from './locations'
 import {PaneResizer} from '../bar/StudioLayer'
 import {
@@ -65,12 +67,12 @@ export type VisualEditorToolOptions = {
      */
     previewMode?: {enable: string}
   }
-  /** The bar's route on the site. Default `/preview-bar`. */
+  /** The bar's route on the site. Default `/__visual-editor`. */
   barPath?: string
   /**
    * Presentation's document resolvers, with its API (`defineDocuments`, `defineLocations`):
    * - `mainDocuments`: which document each page shows; the pane opens it as you browse. Resolved
-   *   with the editor's client; without it, the site's `/preview-bar/document` route is asked.
+   *   with the editor's client; without it, the site's `/__visual-editor/document` route is asked.
    * - `locations`: where each document appears; every document form shows "Used on N pages", each
    *   page opening here.
    */
@@ -91,6 +93,13 @@ export type VisualEditorToolOptions = {
    * logo goes back to the Studio). Default `true`.
    */
   hideStudioNavbar?: boolean
+  /**
+   * Stream unsaved edits (and Portable Text keystrokes) to the storefront's realtime preview hub.
+   * Enabled by default (`true`); pass `false` to disable, or an options object to customize.
+   */
+  liveEdit?: boolean | LiveEditOptions
+  /** The bar's "…" menu: a code link (e.g. the repository) and a document for site preferences. */
+  menu?: MoreMenuOptions
 }
 
 /** Device widths: Presentation's narrow viewport, and a portrait tablet. */
@@ -302,7 +311,7 @@ function PaneSkeleton() {
 }
 
 /** The tool pane's width, apart from the site pane's (the tool's pane is full height). */
-const PANE_WIDTH_KEY = 'sanity-preview-bar:visual-editor-pane-width'
+const PANE_WIDTH_KEY = 'sanity-visual-editor:visual-editor-pane-width'
 
 export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) {
   const options = tool.options ?? {}
@@ -403,7 +412,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
       }
       const {secret} = await createPreviewSecret(
         client,
-        'sanity-preview-bar/visual-editor',
+        'sanity-plugin-visual-editor/visual-editor',
         window.location.href,
         currentUser?.id,
       )
@@ -414,7 +423,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
       setFrameSrc(url.toString())
     }
     start().catch((error: unknown) => {
-      console.error('sanity-preview-bar: could not enable preview mode', error)
+      console.error('sanity-visual-editor: could not enable preview mode', error)
       if (!cancelled)
         setFrameError('Couldn’t open the preview. Check that you can edit this dataset.')
     })
@@ -480,7 +489,11 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   describerRef.current = describer
   const reportFocus = useCallback(
     (focus: {id: string; path: string} | null) =>
-      postToSite({type: 'sanity-preview-bar:focus', id: focus?.id ?? '', path: focus?.path ?? ''}),
+      postToSite({
+        type: 'sanity-visual-editor:focus',
+        id: focus?.id ?? '',
+        path: focus?.path ?? '',
+      }),
     [postToSite],
   )
 
@@ -491,7 +504,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     perspectiveStored.current = true
     storePerspective(studioSelectionRef.current)
       .then((stored) => {
-        if (stored) postToSite({type: 'sanity-preview-bar:refresh'})
+        if (stored) postToSite({type: 'sanity-visual-editor:refresh'})
       })
       .catch(() => {})
   }, [pathKnown, storePerspective, postToSite])
@@ -555,8 +568,9 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // The page's document for the bar's page picker, which previews it with the Studio's own
   // `Preview` (the type's icon or media, the live title).
   useEffect(() => {
-    postToBar({type: 'sanity-preview-bar:page-document', document: mainDocument})
-  }, [mainDocument, postToBar])
+    if (mainDocumentLoaded)
+      postToBar({type: 'sanity-visual-editor:page-document', document: mainDocument})
+  }, [mainDocument, mainDocumentLoaded, postToBar])
 
   const paneOpen = stack.length > 0
   // The pane's column shows while its document loads too, so the bar lays out for it from the start.
@@ -565,7 +579,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const editorAvailable = mainDocument !== null
   useEffect(() => {
     postToBar({
-      type: 'sanity-preview-bar:editor-state',
+      type: 'sanity-visual-editor:editor-state',
       open: columnOpen,
       available: editorAvailable,
     })
@@ -580,8 +594,21 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   useEffect(() => {
     const fromBar = lastBarSelection.current
     if (!fromBar || sameSelection(fromBar, studioSelection)) return
-    postToBar({type: 'sanity-preview-bar:set-perspective', selection: studioSelection})
+    postToBar({type: 'sanity-visual-editor:set-perspective', selection: studioSelection})
   }, [studioSelection, postToBar])
+
+  const menu = options.menu
+  const barOptions = useMemo(
+    () => ({
+      menu: {
+        code: menu?.code,
+        editPreferences: menu?.preferences
+          ? () => routerRef.current.navigateIntent('edit', menu.preferences!)
+          : undefined,
+      },
+    }),
+    [menu],
+  )
 
   const onIntent = useCallback((name: string, params: Record<string, string>) => {
     if (name === 'edit' && params.id && params.type) {
@@ -594,30 +621,42 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // Messages from the bar (in process) and the framed site (`postMessage`).
   /** The bar's inspector, resent to the framed page after each load. */
   const inspectorRef = useRef(false)
-  const latest = useRef({path, columnOpen, studioSelection, mainDocument, stack})
-  latest.current = {path, columnOpen, studioSelection, mainDocument, stack}
+  const latest = useRef({
+    path,
+    columnOpen,
+    studioSelection,
+    mainDocument,
+    mainDocumentLoaded,
+    stack,
+  })
+  latest.current = {path, columnOpen, studioSelection, mainDocument, mainDocumentLoaded, stack}
   pathRef.current = path
   handleBarMessage.current = (message) => {
     switch (message.type) {
-      case 'sanity-preview-bar:ready':
+      case 'sanity-visual-editor:ready':
         // After the bar's other listeners subscribe (the same commit's effects run first).
         queueMicrotask(() => {
-          const {path: current, columnOpen: open, mainDocument: main} = latest.current
-          if (current) postToBar({type: 'sanity-preview-bar:path', path: current})
-          postToBar({type: 'sanity-preview-bar:editor-state', open, available: main !== null})
-          postToBar({type: 'sanity-preview-bar:page-document', document: main})
+          const {
+            path: current,
+            columnOpen: open,
+            mainDocument: main,
+            mainDocumentLoaded: loaded,
+          } = latest.current
+          if (current) postToBar({type: 'sanity-visual-editor:path', path: current})
+          postToBar({type: 'sanity-visual-editor:editor-state', open, available: main !== null})
+          if (loaded) postToBar({type: 'sanity-visual-editor:page-document', document: main})
         })
         break
-      case 'sanity-preview-bar:refresh':
-        postToSite({type: 'sanity-preview-bar:refresh'})
+      case 'sanity-visual-editor:refresh':
+        postToSite({type: 'sanity-visual-editor:refresh'})
         break
-      case 'sanity-preview-bar:navigate':
-        postToSite({type: 'sanity-preview-bar:navigate', href: message.href})
+      case 'sanity-visual-editor:navigate':
+        postToSite({type: 'sanity-visual-editor:navigate', href: message.href})
         break
-      case 'sanity-preview-bar:viewport':
+      case 'sanity-visual-editor:viewport':
         setViewport(message.mode)
         break
-      case 'sanity-preview-bar:open-document': {
+      case 'sanity-visual-editor:open-document': {
         const {id, type, template, templateParameters} = message.document
         const entry: PanelEntry = {id, type, params: {}, template, templateParameters}
         setPaneWanted(true)
@@ -632,7 +671,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         )
         break
       }
-      case 'sanity-preview-bar:perspective': {
+      case 'sanity-visual-editor:perspective': {
         lastBarSelection.current = message.selection
         if (sameSelection(message.selection, latest.current.studioSelection)) break
         const {selected, excluded} = message.selection
@@ -644,18 +683,18 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         } as never)
         break
       }
-      case 'sanity-preview-bar:open-editor': {
+      case 'sanity-visual-editor:open-editor': {
         const main = latest.current.mainDocument
         if (!main) break
         setPaneWanted(true)
         setStack([{id: main.id, type: main.type, params: {}}])
         break
       }
-      case 'sanity-preview-bar:inspector':
+      case 'sanity-visual-editor:inspector':
         inspectorRef.current = message.active
         postToSite(message)
         break
-      case 'sanity-preview-bar:studio-home':
+      case 'sanity-visual-editor:studio-home':
         // The workspace's root, through the Studio's router (its default tool), no reload.
         routerRef.current.navigateUrl({path: basePathRef.current || '/'})
         break
@@ -668,12 +707,12 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
       if (!isPreviewBarMessage(event.data)) return
       const message = event.data
       switch (message.type) {
-        case 'sanity-preview-bar:frame-path': {
+        case 'sanity-visual-editor:frame-path': {
           setPath(message.path)
           setConnectFailed(false)
           // A new page in the frame starts with click-to-edit off.
-          postToSite({type: 'sanity-preview-bar:inspector', active: inspectorRef.current})
-          postToBar({type: 'sanity-preview-bar:path', path: message.path})
+          postToSite({type: 'sanity-visual-editor:inspector', active: inspectorRef.current})
+          postToBar({type: 'sanity-visual-editor:path', path: message.path})
           // The Studio's URL follows the page, as Presentation's `?preview=` does.
           const {state, navigate} = routerRef.current
           const params = ((state._searchParams as [string, string][] | undefined) ?? []).filter(
@@ -684,12 +723,12 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
           })
           break
         }
-        case 'sanity-preview-bar:refreshed':
-          postToBar({type: 'sanity-preview-bar:refreshed'})
+        case 'sanity-visual-editor:refreshed':
+          postToBar({type: 'sanity-visual-editor:refreshed'})
           break
         // Click-to-edit in the page: the page's document opens (or focuses) at the path, any
         // other document goes on the pane's stack.
-        case 'sanity-preview-bar:edit': {
+        case 'sanity-visual-editor:edit': {
           const {stack: current, mainDocument: main} = latest.current
           setPaneWanted(true)
           // From a closed pane, another document still opens above the page's (the pane follows
@@ -699,16 +738,19 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
           applyEdit(base, message, main?.id ?? null, setStack)
           break
         }
-        case 'sanity-preview-bar:toggle-inspector':
+        case 'sanity-visual-editor:toggle-inspector':
           postToBar(message)
           break
-        case 'sanity-preview-bar:describe':
+        case 'sanity-visual-editor:describe':
           describerRef
             .current(message.nodes)
-            .then((labels) => postToSite({type: 'sanity-preview-bar:labels', labels}))
+            .then((labels) => postToSite({type: 'sanity-visual-editor:labels', labels}))
             .catch((error: unknown) =>
-              console.warn('sanity-preview-bar: could not describe the page', error),
+              console.warn('sanity-visual-editor: could not describe the page', error),
             )
+          break
+        case 'sanity-visual-editor:live-status':
+          postToBar(message)
           break
       }
     }
@@ -758,8 +800,9 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
             data={barData}
             host={barHost}
             sanity={sanityModule}
+            options={barOptions}
             editorState={{open: columnOpen, available: editorAvailable}}
-            pageDocument={mainDocument}
+            pageDocument={mainDocumentLoaded ? mainDocument : undefined}
           />
         </div>
         <div

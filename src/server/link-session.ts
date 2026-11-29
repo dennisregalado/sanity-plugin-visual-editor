@@ -13,7 +13,7 @@ const encoder = new TextEncoder()
 const LABEL = 'sanity-preview-bar/link-session/v1:'
 
 function key(secret: string) {
-  if (!secret) throw new Error('sanity-preview-bar: the preview secret is empty')
+  if (!secret) throw new Error('sanity-visual-editor: the preview secret is empty')
   return crypto.subtle.importKey(
     'raw',
     encoder.encode(secret),

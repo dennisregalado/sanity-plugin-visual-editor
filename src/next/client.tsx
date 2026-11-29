@@ -78,7 +78,7 @@ function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void,
   return ref
 }
 
-/** The bar itself, for `app/preview-bar/page.tsx`. */
+/** The bar itself, for `app/__visual-editor/page.tsx`. */
 export function PreviewBarFrame({data}: {data: PreviewBarData}) {
   const ref = useMounted(({mountPreviewBar}, element) => mountPreviewBar(element, data), [data])
   return <div ref={ref} style={{height: '100%'}} />

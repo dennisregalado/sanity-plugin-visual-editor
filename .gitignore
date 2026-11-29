@@ -58,3 +58,7 @@ yalc.lock
 
 # Compiled plugin
 dist
+
+# Releases build and publish with npm (package-lock.json); a bun.lock would make pkg-utils call bun
+bun.lock
+bun.lockb

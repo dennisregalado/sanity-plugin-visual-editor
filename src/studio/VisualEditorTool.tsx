@@ -19,7 +19,16 @@ import {
   urlSearchParamPreviewSecret,
 } from '@sanity/preview-url-secret/constants'
 import {Button, Card, Flex, Stack, Text} from '@sanity/ui'
-import {type CSSProperties, useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {
+  type CSSProperties,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import * as sanityModule from 'sanity'
 import {type Tool, useClient, useCurrentUser, usePerspective, useSchema, useWorkspace} from 'sanity'
 import {PresentationDocumentContext} from 'sanity/_singletons'
@@ -32,14 +41,7 @@ import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
 import type {VisualEditorLocations} from './locations'
 import {PaneResizer} from '../bar/StudioLayer'
-import {
-  applyEdit,
-  PANEL_WIDTH,
-  panelLayout,
-  readNumber,
-  store,
-  useViewportWidth,
-} from '../bar/pane-state'
+import {applyEdit, PANEL_WIDTH, panelLayout, readNumber, store} from '../bar/pane-state'
 import {clientDocumentFetcher, createNodeDescriber, type LabelSchema} from '../core/node-labels'
 import {findPageDocumentRule, type PageDocumentRule} from '../core/page-documents'
 import {sameOriginPath} from '../core/paths'
@@ -313,17 +315,45 @@ function PaneSkeleton() {
 /** The tool pane's width, apart from the site pane's (the tool's pane is full height). */
 const PANE_WIDTH_KEY = 'sanity-visual-editor:visual-editor-pane-width'
 
+/**
+ * Below this tool width the page and the document no longer sit side by side: one shows at a time
+ * under the bar, as in Presentation, and the bar's Edit toggles between them. It leaves the page
+ * about 480px beside a 420px pane, so neither is squeezed (the pane's header clips under 400px).
+ */
+export const NARROW_TOOL_WIDTH = 900
+
+type NarrowView = 'preview' | 'document'
+
+/** An element's width, kept current: the tool lays out by its own space, not the window's. */
+function useElementWidth(ref: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(() => window.innerWidth)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    setWidth(element.getBoundingClientRect().width)
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
+
 export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) {
   const options = tool.options ?? {}
   const barPath = options.barPath ?? PREVIEW_BAR_ROUTE
   const enablePath = options.previewUrl?.previewMode?.enable ?? '/preview/enable'
   // The pane resizes from its inner edge, as the site's pane does: live while dragging, clamped so
-  // the page keeps its minimum width, remembered on release.
-  const windowWidth = useViewportWidth()
+  // the page keeps its minimum width, remembered on release. Sized by the tool's own width.
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const toolWidth = useElementWidth(rootRef)
+  const narrow = toolWidth < NARROW_TOOL_WIDTH
+  const [narrowView, setNarrowView] = useState<NarrowView>('preview')
   const [preferredPaneWidth, setPreferredPaneWidth] = useState(
     () => readNumber(PANE_WIDTH_KEY) ?? options.paneWidth ?? PANEL_WIDTH,
   )
-  const paneWidth = panelLayout(preferredPaneWidth, windowWidth).width
+  const paneWidth = panelLayout(preferredPaneWidth, toolWidth).width
   const [resizing, setResizing] = useState(false)
   const paneWidthRef = useRef(paneWidth)
   paneWidthRef.current = paneWidth
@@ -577,16 +607,25 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const paneLoading = paneWanted && !mainDocumentLoaded
   const columnOpen = paneOpen || paneLoading
   const editorAvailable = mainDocument !== null
+  // Narrow, the document shows only while there's one to show; otherwise the page does.
+  const view: NarrowView = narrowView === 'document' && columnOpen ? 'document' : 'preview'
+  // The bar's Edit hides while the pane is beside the page. Narrow, it's a toggle: pressed while
+  // the document shows instead of the page.
+  const barEditorOpen = narrow ? view === 'document' : columnOpen
   useEffect(() => {
     postToBar({
       type: 'sanity-visual-editor:editor-state',
-      open: columnOpen,
+      open: barEditorOpen,
       available: editorAvailable,
+      toggle: narrow,
     })
-  }, [columnOpen, editorAvailable, postToBar])
+  }, [barEditorOpen, editorAvailable, narrow, postToBar])
 
   const changeStack = useCallback((next: PanelEntry[]) => {
-    if (next.length === 0) setPaneWanted(false)
+    if (next.length === 0) {
+      setPaneWanted(false)
+      setNarrowView('preview')
+    }
     setStack(next)
   }, [])
 
@@ -623,14 +662,31 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const inspectorRef = useRef(false)
   const latest = useRef({
     path,
-    columnOpen,
+    barEditorOpen,
     studioSelection,
     mainDocument,
     mainDocumentLoaded,
     stack,
   })
-  latest.current = {path, columnOpen, studioSelection, mainDocument, mainDocumentLoaded, stack}
+  latest.current = {path, barEditorOpen, studioSelection, mainDocument, mainDocumentLoaded, stack}
   pathRef.current = path
+  const narrowRef = useRef(narrow)
+  narrowRef.current = narrow
+  /**
+   * Edit: the page's document. Narrow, a pane already open (perhaps on another document) is behind
+   * the page, so it's shown as it is.
+   */
+  const openEditor = useCallback(() => {
+    const {mainDocument: main, stack: current} = latest.current
+    if (current.length && narrowRef.current) {
+      setNarrowView('document')
+      return
+    }
+    if (!main) return
+    setPaneWanted(true)
+    setStack([{id: main.id, type: main.type, params: {}}])
+    setNarrowView('document')
+  }, [])
   handleBarMessage.current = (message) => {
     switch (message.type) {
       case 'sanity-visual-editor:ready':
@@ -638,12 +694,17 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         queueMicrotask(() => {
           const {
             path: current,
-            columnOpen: open,
+            barEditorOpen: open,
             mainDocument: main,
             mainDocumentLoaded: loaded,
           } = latest.current
           if (current) postToBar({type: 'sanity-visual-editor:path', path: current})
-          postToBar({type: 'sanity-visual-editor:editor-state', open, available: main !== null})
+          postToBar({
+            type: 'sanity-visual-editor:editor-state',
+            open,
+            available: main !== null,
+            toggle: narrowRef.current,
+          })
           if (loaded) postToBar({type: 'sanity-visual-editor:page-document', document: main})
         })
         break
@@ -660,6 +721,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         const {id, type, template, templateParameters} = message.document
         const entry: PanelEntry = {id, type, params: {}, template, templateParameters}
         setPaneWanted(true)
+        setNarrowView('document')
         // The page's document replaces the stack; anything else (a new document, a search result
         // without a page) goes on top, so × goes back.
         setStack((current) =>
@@ -683,13 +745,13 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         } as never)
         break
       }
-      case 'sanity-visual-editor:open-editor': {
-        const main = latest.current.mainDocument
-        if (!main) break
-        setPaneWanted(true)
-        setStack([{id: main.id, type: main.type, params: {}}])
+      case 'sanity-visual-editor:open-editor':
+        openEditor()
         break
-      }
+      case 'sanity-visual-editor:close-editor':
+        // Narrow: back to the page. The pane stays as it is behind it, for the next Edit.
+        setNarrowView('preview')
+        break
       case 'sanity-visual-editor:inspector':
         inspectorRef.current = message.active
         postToSite(message)
@@ -731,6 +793,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         case 'sanity-visual-editor:edit': {
           const {stack: current, mainDocument: main} = latest.current
           setPaneWanted(true)
+          setNarrowView('document')
           // From a closed pane, another document still opens above the page's (the pane follows
           // the page, and × goes back to it).
           const base =
@@ -783,9 +846,13 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const pageLoading = path === null && !frameError && !connectFailed
 
   // Like the bar on the site: the document pane runs top to bottom on the right, and the bar sits
-  // beside it, above the page.
+  // beside it, above the page. Narrow, the pane takes the page's place under the bar instead, one
+  // at a time. Both stay mounted (the hidden one keeps its size, out of sight), so the bar's Edit
+  // toggles between them without reloading the page or losing the form's place.
+  const documentShown = narrow && view === 'document'
   return (
     <div
+      ref={rootRef}
       style={{
         position: 'relative',
         display: 'flex',
@@ -801,7 +868,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
             host={barHost}
             sanity={sanityModule}
             options={barOptions}
-            editorState={{open: columnOpen, available: editorAvailable}}
+            editorState={{open: barEditorOpen, available: editorAvailable, toggle: narrow}}
             pageDocument={mainDocumentLoaded ? mainDocument : undefined}
           />
         </div>
@@ -818,6 +885,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
             overflowY: 'hidden',
             // Presentation's frame backdrop: the muted card colour around the phone.
             background: 'var(--card-muted-bg-color, var(--card-bg-color))',
+            visibility: documentShown ? 'hidden' : 'visible',
           }}
         >
           {frameSrc ? (
@@ -871,9 +939,21 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
             minHeight: 0,
             overflow: 'hidden',
             borderLeft: '1px solid var(--card-border-color)',
+            // Narrow: in the page's place, under the bar.
+            ...(narrow && {
+              position: 'absolute',
+              top: PREVIEW_BAR_HEIGHT,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              width: 'auto',
+              height: 'auto',
+              borderLeft: 0,
+              visibility: documentShown ? 'visible' : 'hidden',
+            }),
           }}
         >
-          <PaneResizer width={paneWidth} side="right" resize={paneResize} />
+          {!narrow && <PaneResizer width={paneWidth} side="right" resize={paneResize} />}
           {paneOpen ? (
             <PresentationDocumentContext.Provider value={NO_LOCATIONS as never}>
               <DocumentPanel

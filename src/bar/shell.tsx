@@ -324,7 +324,7 @@ export function useElementWidth(element: HTMLElement | null) {
   return width
 }
 
-export type ToolEditorState = {open: boolean; available?: boolean}
+export type ToolEditorState = {open: boolean; available?: boolean; toggle?: boolean}
 
 export function useToolEditor(enabled: boolean, initial?: ToolEditorState) {
   const [state, setState] = useState<ToolEditorState>(initial ?? {open: false})
@@ -332,7 +332,7 @@ export function useToolEditor(enabled: boolean, initial?: ToolEditorState) {
     if (!enabled) return
     function onMessage(message: PreviewBarMessage) {
       if (message.type === 'sanity-visual-editor:editor-state') {
-        setState({open: message.open, available: message.available})
+        setState({open: message.open, available: message.available, toggle: message.toggle})
       }
     }
     const unsubscribe = host.subscribe(onMessage)

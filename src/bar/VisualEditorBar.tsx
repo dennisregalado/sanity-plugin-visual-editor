@@ -219,6 +219,10 @@ export function VisualEditorBar({
 
   function openPanel() {
     setOverflow('edit-button', false)
+    if (editPressed) {
+      postToHost({type: 'sanity-visual-editor:close-editor'})
+      return
+    }
     if (toolEditor.available !== undefined) {
       postToHost({type: 'sanity-visual-editor:open-editor'})
       return
@@ -230,8 +234,12 @@ export function VisualEditorBar({
     })
   }
 
+  // Edit hides while the pane is beside the page. Narrow (`toggle`), the pane replaces the page,
+  // so Edit stays and toggles between them, pressed while the document shows.
+  const editToggle = toolEditor.toggle === true
+  const editPressed = editToggle && toolEditorOpen
   const editAction =
-    (toolEditor.available ?? Boolean(pageDocument)) && !toolEditorOpen
+    (toolEditor.available ?? Boolean(pageDocument)) && (!toolEditorOpen || editToggle)
       ? ('tool-pane' as const)
       : null
 
@@ -383,12 +391,14 @@ export function VisualEditorBar({
                 style={{display: 'flex', marginLeft: 4}}
                 {...overflowWhileHovered('edit-button', setOverflow)}
               >
-                <StudioTooltip content="Edit this page">
+                <StudioTooltip content={editPressed ? 'Back to the page' : 'Edit this page'}>
                   <Button
-                    mode="default"
+                    mode={editPressed ? 'ghost' : 'default'}
+                    selected={editPressed}
                     padding={2}
                     text="Edit"
                     aria-label="Edit this page"
+                    aria-pressed={editToggle ? editPressed : undefined}
                     onClick={openPanel}
                   />
                 </StudioTooltip>

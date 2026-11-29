@@ -114,11 +114,22 @@ export type PreviewBarMessage =
    * Visual Editor tool → bar: the tool's pane opened or closed (Edit hides while it's open), and
    * whether the page has a document to edit (Edit shows only then).
    */
-  | {type: 'sanity-visual-editor:editor-state'; open: boolean; available?: boolean}
+  | {
+      type: 'sanity-visual-editor:editor-state'
+      open: boolean
+      available?: boolean
+      /**
+       * The tool is too narrow for the pane beside the page: one shows at a time, and Edit stays,
+       * pressed while the document shows, and toggles between them (`close-editor` goes back).
+       */
+      toggle?: boolean
+    }
   /** Visual Editor tool → bar: the current page's document (the page picker previews it), if any. */
   | {type: 'sanity-visual-editor:page-document'; document: {id: string; type: string} | null}
   /** Bar → Visual Editor tool: Edit was clicked; open the page's document in the pane. */
   | {type: 'sanity-visual-editor:open-editor'}
+  /** Bar → Visual Editor tool: Edit was clicked again (narrow, `toggle`); show the page. */
+  | {type: 'sanity-visual-editor:close-editor'}
   /** Bar → Visual Editor tool: show the site at desktop width, as a 768px tablet or a 375px phone. */
   | {type: 'sanity-visual-editor:viewport'; mode: PreviewBarViewport}
   /** Bar → Visual Editor tool: the bar's perspective changed; the Studio follows it. */
@@ -200,6 +211,7 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
     case 'sanity-visual-editor:pane':
     case 'sanity-visual-editor:studio-home':
     case 'sanity-visual-editor:open-editor':
+    case 'sanity-visual-editor:close-editor':
     case 'sanity-visual-editor:toggle-inspector':
       return true
     case 'sanity-visual-editor:inspector':
@@ -239,7 +251,8 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
         typeof data.open === 'boolean' &&
         (!('available' in data) ||
           data.available === undefined ||
-          typeof data.available === 'boolean')
+          typeof data.available === 'boolean') &&
+        (!('toggle' in data) || data.toggle === undefined || typeof data.toggle === 'boolean')
       )
     case 'sanity-visual-editor:viewport':
       return (

@@ -43,6 +43,13 @@ describe('Visual Editor messages', () => {
     expect(isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: 'yes'})).toBe(
       false,
     )
+    expect(
+      isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: true, toggle: true}),
+    ).toBe(true)
+    expect(
+      isPreviewBarMessage({type: 'sanity-visual-editor:editor-state', open: true, toggle: 'yes'}),
+    ).toBe(false)
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:close-editor'})).toBe(true)
     expect(isPreviewBarMessage({type: 'sanity-visual-editor:frame-path', path: '/makers'})).toBe(
       true,
     )

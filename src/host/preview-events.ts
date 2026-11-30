@@ -48,6 +48,8 @@ export type PreviewLiveStatus = 'connected' | 'polling' | 'offline'
 export type SubscribePreviewEventsOptions = {
   socketPath?: string
   eventsPath?: string
+  /** Sent with the socket and every poll, e.g. a live ticket (`{ticket}`). */
+  params?: Record<string, string>
   /** Called when the transport status changes (not on every retry tick). */
   onStatus?: (status: PreviewLiveStatus) => void
 }
@@ -64,6 +66,14 @@ export function subscribePreviewEvents(
   const socketPath = options?.socketPath ?? PREVIEW_SOCKET_PATH
   const eventsPath = options?.eventsPath ?? PREVIEW_EVENTS_PATH
   const onStatus = options?.onStatus
+  const params = options?.params ?? {}
+  /** `path` with the extra params, and the cursor when there is one. */
+  const urlFor = (path: string) => {
+    const url = new URL(path, location.href)
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+    if (cursor) url.searchParams.set('after', cursor)
+    return url
+  }
   const controller = new AbortController()
   let cursor = ''
   let socket: WebSocket | null = null
@@ -120,9 +130,8 @@ export function subscribePreviewEvents(
 
   const openSocket = (failures: number) => {
     if (controller.signal.aborted) return
-    const url = new URL(socketPath, location.href)
+    const url = urlFor(socketPath)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    if (cursor) url.searchParams.set('after', cursor)
     let opened = false
     let timedOut = false
     const ws = new WebSocket(url)
@@ -167,8 +176,7 @@ export function subscribePreviewEvents(
     setStatus('polling')
     while (!controller.signal.aborted) {
       try {
-        const url = cursor ? `${eventsPath}?after=${encodeURIComponent(cursor)}` : eventsPath
-        const response = await fetch(url, {
+        const response = await fetch(urlFor(eventsPath), {
           credentials: 'same-origin',
           signal: controller.signal,
         })

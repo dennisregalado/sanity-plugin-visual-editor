@@ -1,15 +1,5 @@
 import {describe, expect, test, vi} from 'vitest'
 
-vi.mock('cloudflare:workers', () => ({
-  DurableObject: class {},
-  WorkerEntrypoint: class {
-    env: unknown
-    constructor(_ctx: unknown, env: unknown) {
-      this.env = env
-    }
-  },
-}))
-
 const {default: worker, PreviewHubBinding} = await import('../src/cloudflare/index')
 const {remotePreviewHub, createPreviewHubClient, hubLinkStore} =
   await import('../src/server/preview-hub')

@@ -1,7 +1,13 @@
 /**
  * Next.js (App Router) adapter, for sites using `next-sanity`'s draft mode. Server side: route
- * handlers, the bar page's data and the short-link checks. The client components live in
- * `sanity-plugin-visual-editor/next/client`. See the README for the routes.
+ * handlers, the bar page's data, the short-link checks and the realtime preview hub. The client
+ * components live in `sanity-plugin-visual-editor/next/client`. See the README for the routes.
+ *
+ * Live preview keeps Next's own model: Server Components fetch, and draft mode skips every cache.
+ * In draft mode they read through the hub (`visualEditor.hub()`), which holds each result in
+ * memory, Studio keystrokes included. The tab follows the hub over a WebSocket and calls
+ * `router.refresh()` when a result it shows changes, so the Server Components run again and read
+ * the new result. No `revalidateTag`: draft requests never touch the cache.
  *
  * Opening a short link takes two steps because a page can't set cookies while it renders:
  * `/p/[code]` checks the link (rendering the expired page with a 404 when it's gone) and redirects
@@ -16,9 +22,23 @@
 import {cookies, draftMode, headers} from 'next/headers'
 import {notFound, redirect} from 'next/navigation'
 
+import type {validatePreviewUrl} from '@sanity/preview-url-secret'
+
 import type {PreviewBarData} from '../core/data'
 import {parsePerspective, PERSPECTIVE_COOKIE, serializePerspective} from '../core/perspective'
-import type {PreviewBar, PreviewClient, PreviewContext} from '../server'
+import {
+  createPreviewBar,
+  createPreviewHubClient,
+  createLiveTicket,
+  createPreviewRoutes,
+  previewHubName,
+  type PreviewBar,
+  type PreviewBarOptions,
+  type PreviewClient,
+  type PreviewContext,
+  type PreviewHub,
+  type PreviewHubFetcher,
+} from '../server'
 import {LINK_SESSION_COOKIE} from '../server/link-session'
 
 /** Next's draft mode cookie. */
@@ -151,3 +171,88 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
     },
   }
 }
+
+export type NextPreviewBar = ReturnType<typeof createNextPreviewBar>
+
+/** What a draft-mode page hands its tab to follow the hub: see `PreviewBarHost`'s `live`. */
+export type LiveTicket = {ticket: string}
+
+export type NextVisualEditorOptions = PreviewBarOptions & {
+  /** A server Sanity client with a read token (e.g. `client.withConfig({token})`). */
+  client: PreviewClient & Parameters<typeof validatePreviewUrl>[0]
+  /**
+   * The realtime preview hub's service binding, e.g. `() => getCloudflareContext().env.PREVIEW_HUB`.
+   * Without it (or when it returns `undefined`), there is no live preview: `live()` and `hub()`
+   * return `null` and the site reads Sanity directly.
+   */
+  hub?: () => PreviewHubFetcher | undefined
+  /**
+   * Signs live tickets and the Studio's live-edit cookie; without it there is no live preview,
+   * as without `hub`. The Worker entry (`createPreviewRoutes(...).upgrade`) must use the same value.
+   */
+  secret?: string | (() => string)
+  /** The hub routes' base path. Default `/api/preview`. */
+  routesPath?: string
+}
+
+/**
+ * One-stop Next.js setup: the preview bar (`createPreviewBar` + `createNextPreviewBar`) and the
+ * realtime preview hub. Route files re-export its handlers; see the README.
+ */
+export function createNextVisualEditor(options: NextVisualEditorOptions) {
+  const {client, hub: hubBinding, secret, routesPath, ...barOptions} = options
+  const bar = createNextPreviewBar({bar: createPreviewBar(barOptions), client})
+  const getService = () => hubBinding?.()
+  const {hubFor} = createPreviewHubClient(getService)
+  const getSecret = () => (typeof secret === 'function' ? secret() : secret) ?? ''
+
+  /** This request's hub name: draft mode on, a preview perspective, a hub binding and a secret. */
+  async function requestHub(): Promise<string | null> {
+    if (!hubBinding || !getService() || !getSecret()) return null
+    if (!(await draftMode()).isEnabled) return null
+    const perspective = parsePerspective((await cookies()).get(PERSPECTIVE_COOKIE)?.value)
+    return previewHubName(perspective)
+  }
+
+  const routes = createPreviewRoutes({
+    secret: getSecret,
+    hub: getService,
+    client,
+    basePath: routesPath,
+    fallbackHub: requestHub,
+  })
+
+  async function handleRoute(request: Request) {
+    return (await routes.handle(request)) ?? new Response('Not found', {status: 404})
+  }
+
+  return {
+    ...bar,
+    bar,
+
+    /** `app/api/preview/[...path]/route.ts`: `export const {GET, POST} = visualEditor.routes`. */
+    routes: {GET: handleRoute, POST: handleRoute},
+
+    /**
+     * For the root layout, in draft mode: `<PreviewBarHost live={await visualEditor.live()} />`.
+     * A signed ticket for this request's hub, or `null` when there is nothing to follow
+     * (no hub binding, draft mode off, or the Published perspective). Fresh on every render, so a
+     * perspective switch (which refreshes the page) moves the tab to the new hub.
+     */
+    async live(): Promise<LiveTicket | null> {
+      const name = await requestHub()
+      return name ? {ticket: await createLiveTicket(getSecret(), name)} : null
+    },
+
+    /**
+     * For Server Components' reads in draft mode: this request's hub, or `null` (read Sanity as
+     * usual). `await hub.query(query, params)` returns the result, unsaved Studio edits included.
+     */
+    async hub(): Promise<PreviewHub | null> {
+      const name = await requestHub()
+      return name ? hubFor(name) : null
+    },
+  }
+}
+
+export type NextVisualEditor = ReturnType<typeof createNextVisualEditor>

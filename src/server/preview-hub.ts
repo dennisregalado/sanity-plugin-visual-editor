@@ -197,13 +197,8 @@ export function createPreviewHubClient(getService: () => PreviewHubFetcher | und
   }
 
   function previewHub(client: PreviewHubClientLike): PreviewHub | null {
-    const {perspective} = client.config()
-    const name = Array.isArray(perspective)
-      ? perspective.join(',')
-      : typeof perspective === 'string' && perspective
-        ? perspective
-        : 'drafts'
-    return hubFor(name)
+    const name = previewHubName(client.config().perspective)
+    return name ? hubFor(name) : null
   }
 
   return {hubFor, previewHub}
@@ -264,7 +259,7 @@ export const LIVE_EDIT_PATH = '/api/preview/live-edit'
 /** A Studio session token lasts this long; the plugin asks for a new one on a 401. */
 export const LIVE_EDIT_TTL_S = 12 * 60 * 60
 
-async function sign(secret: string, expires: number): Promise<string> {
+async function hmac(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -272,15 +267,22 @@ async function sign(secret: string, expires: number): Promise<string> {
     false,
     ['sign'],
   )
-  const signature = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(`live-edit:${expires}`),
-  )
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
   return btoa(String.fromCharCode(...new Uint8Array(signature)))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '')
+}
+
+function sign(secret: string, expires: number): Promise<string> {
+  return hmac(secret, `live-edit:${expires}`)
+}
+
+function sameString(a: string, b: string) {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
 }
 
 /** A signed `<expires>.<signature>` token for the live-edit cookie. */
@@ -299,9 +301,61 @@ export async function verifyLiveEditToken(
   const [raw, signature] = token.split('.')
   const expires = Number(raw)
   if (!Number.isInteger(expires) || expires < now / 1000 || !signature) return false
-  const expected = await sign(secret, expires)
-  if (expected.length !== signature.length) return false
-  let diff = 0
-  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i)
-  return diff === 0
+  return sameString(await sign(secret, expires), signature)
+}
+
+/** How long a live ticket opens sockets and polls. Pages hand out a fresh one on every render. */
+export const LIVE_TICKET_TTL_S = 12 * 60 * 60
+
+const HUB_NAME = /^[\w.,-]{1,256}$/
+
+/**
+ * The hub name for a preview perspective: `drafts`, or a release stack such as `rABC,drafts`.
+ * `null` for perspectives that have no hub (`published`, `raw`).
+ */
+export function previewHubName(perspective: unknown): string | null {
+  const name = Array.isArray(perspective)
+    ? perspective.join(',')
+    : typeof perspective === 'string' && perspective
+      ? perspective
+      : 'drafts'
+  if (name === 'published' || name === 'raw' || !HUB_NAME.test(name)) return null
+  return name
+}
+
+/**
+ * A live ticket: proof, signed by the site, that a page was rendered in preview mode for one hub
+ * (`<hub>.<expires>.<signature>`). The page hands it to its tab, which sends it with the socket
+ * and the long poll. A Worker entry can check it without the framework's preview cookie, which
+ * only the framework can read (Next.js's draft mode cookie is a per-build value).
+ */
+export async function createLiveTicket(
+  secret: string,
+  hub: string,
+  now = Date.now(),
+): Promise<string> {
+  if (!HUB_NAME.test(hub)) throw new Error(`Invalid preview hub name: ${hub}`)
+  // Rounded up to the hour, so every render within an hour hands out the same ticket and a page
+  // refresh doesn't look like a new one to the tab.
+  const expires = Math.ceil(now / 1000 / 3600) * 3600 + LIVE_TICKET_TTL_S
+  return `${hub}.${expires}.${await hmac(secret, `live:${hub}:${expires}`)}`
+}
+
+/** The hub a live ticket opens, or `null` when it is missing, forged or expired. */
+export async function verifyLiveTicket(
+  secret: string,
+  ticket: string | null | undefined,
+  now = Date.now(),
+): Promise<string | null> {
+  if (!ticket) return null
+  const last = ticket.lastIndexOf('.')
+  const middle = ticket.lastIndexOf('.', last - 1)
+  if (middle <= 0) return null
+  const hub = ticket.slice(0, middle)
+  const expires = Number(ticket.slice(middle + 1, last))
+  const signature = ticket.slice(last + 1)
+  if (!HUB_NAME.test(hub) || !Number.isInteger(expires) || expires < now / 1000 || !signature) {
+    return null
+  }
+  return sameString(await hmac(secret, `live:${hub}:${expires}`), signature) ? hub : null
 }

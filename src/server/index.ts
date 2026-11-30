@@ -26,4 +26,5 @@ export type {SearchConfig, SearchDocumentType, SearchRoute} from '../core/link-s
 export type {PreviewBarBrand, PreviewBarData} from '../core/data'
 export * from './preview-hub'
 export type {HubConnectInfo} from '../core/hub-auth'
+export * from './preview-routes'
 export * from './link-error-html'

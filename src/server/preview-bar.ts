@@ -1,0 +1,443 @@
+/**
+ * The bar's server side, framework-neutral: each handler takes a web `Request` plus the request's
+ * preview state and returns a web `Response`. Framework adapters (`sanity-plugin-visual-editor/sveltekit`,
+ * later `/next`) supply that state and the one thing that differs per framework: turning preview
+ * mode on and off.
+ */
+import {fetchSharedAccessQuery} from '@sanity/preview-url-secret/constants'
+
+import type {PreviewBarBrand, PreviewBarData} from '../core/data'
+import {type SearchConfig, searchKinds} from '../core/link-search'
+import {
+  activeReleases,
+  DRAFTS,
+  PERSPECTIVE_COOKIE,
+  perspectiveStack,
+  type PreviewPerspective,
+  PUBLISHED,
+  RELEASES_QUERY,
+  type ReleaseDocument,
+  releaseIdOf,
+  serializePerspective,
+  parsePerspective,
+} from '../core/perspective'
+import {
+  assertLinkTtl,
+  createPreviewLink,
+  generatePreviewLinkCode,
+  isPreviewLinkCode,
+  normalizePreviewPathname,
+  parsePreviewLinkValue,
+  PREVIEW_LINK_ROUTE,
+  previewLinkExpiry,
+  PREVIEW_LINK_TTL_SECONDS,
+  type PreviewLinkStore,
+  previewLinkKey,
+} from '../core/preview-links'
+import {findPageDocumentRule, type PageDocumentRule} from '../core/page-documents'
+import {PREVIEW_BAR_ROUTE} from '../core/protocol'
+
+export type PreviewBarOptions = {
+  brand: PreviewBarBrand
+  /** Where the embedded Studio lives. Default `/studio`. */
+  studioPath?: string
+  /** The Sanity project ID for the workspace menu's links. Default: the client's `projectId`. */
+  projectId?: string
+  /** The bar's route. Default `/__visual-editor`. */
+  basePath?: string
+  /**
+   * Which document each page shows: the Studio Presentation tool's `resolve.mainDocuments` list
+   * (`defineDocuments([...])`). With it, signed-in editors see the page's document status.
+   */
+  pageDocuments?: PageDocumentRule[]
+  /** Link search; `false` or omitted hides the search button. */
+  search?: SearchConfig | false
+  /** Short expiring links; `false` or omitted keeps Presentation's own shared link. */
+  links?:
+    | {
+        /** A store, or a function returning one per request (for runtime bindings such as KV). */
+        store: PreviewLinkStore | (() => PreviewLinkStore)
+        /** Route prefix the links open at. Default `/p/`. */
+        route?: string
+        /** Link lifetime in seconds: a whole number, at least 60 (Workers KV's minimum). Default 2 days. */
+        ttlSeconds?: number
+      }
+    | false
+}
+
+/**
+ * The slice of `@sanity/client`'s `SanityClient` the bar uses. Structural, so any client version
+ * fits and the package carries none of its types.
+ */
+export type PreviewClient = {
+  withConfig(config: {
+    apiVersion?: string
+    perspective?: PreviewPerspective | 'raw'
+    useCdn?: boolean
+    stega?: boolean
+  }): PreviewClient
+  fetch<R = unknown>(
+    query: string,
+    params?: Record<string, unknown>,
+    options?: {tag?: string},
+  ): Promise<R>
+  /** `SanityClient#config()`, read for the project ID when `projectId` isn't set. */
+  config?(): {projectId?: string}
+}
+
+/** The request's preview state, as the framework adapter knows it. */
+export type PreviewContext = {
+  request: Request
+  /** Preview mode is on (the preview cookie, or Next.js draft mode, is valid). */
+  previewEnabled: boolean
+  /**
+   * A server Sanity client with a read token. Its perspective doesn't matter: handlers set what
+   * they need per query.
+   */
+  client: PreviewClient
+  /** The perspective the request applies (the parsed perspective cookie). */
+  perspective: PreviewPerspective
+  /**
+   * Preview mode came from opening a short link rather than from an editor (the adapter's
+   * link-session cookie). Such sessions can't mint links of their own.
+   */
+  linkSession?: boolean
+}
+
+/**
+ * Adds or removes the framework's preview cookie on a response (e.g. `__sanity_preview`). When
+ * opening a short link, `link.expiresAt` (ms since the epoch) is when the link stops opening: the
+ * preview cookie should not outlive it.
+ */
+export type PreviewModeSwitch = (
+  headers: Headers,
+  request: Request,
+  link?: {expiresAt: number},
+) => void | Promise<void>
+
+const PRIVATE_HEADERS = {'cache-control': 'private, no-store', 'x-robots-tag': 'noindex'}
+
+function json(body: unknown, init: ResponseInit = {}) {
+  const headers = new Headers(init.headers)
+  headers.set('content-type', 'application/json')
+  for (const [key, value] of Object.entries(PRIVATE_HEADERS)) headers.set(key, value)
+  return new Response(JSON.stringify(body), {...init, headers})
+}
+
+function status(code: number, message: string) {
+  return json({message}, {status: code})
+}
+
+function sameOrigin(request: Request) {
+  return request.headers.get('origin') === new URL(request.url).origin
+}
+
+/**
+ * `handlePreviewMode`'s cookie attributes: `SameSite=None; Secure` so the cookies also work inside
+ * the Studio's Presentation iframe, `Lax` on plain-HTTP local development.
+ */
+export function previewCookieAttributes(request: Request) {
+  const secure = new URL(request.url).protocol === 'https:'
+  return secure ? 'Path=/; HttpOnly; SameSite=None; Secure' : 'Path=/; HttpOnly; SameSite=Lax'
+}
+
+export function setCookieHeader(request: Request, name: string, value: string) {
+  return `${name}=${encodeURIComponent(value)}; ${previewCookieAttributes(request)}`
+}
+
+export function deleteCookieHeader(request: Request, name: string) {
+  return `${name}=; Max-Age=0; ${previewCookieAttributes(request)}`
+}
+
+/**
+ * Every content release, read like the Studio's releases store: raw perspective, the API version
+ * that introduced releases, no stega or CDN. The client's token needs read access to
+ * `system.release` documents.
+ */
+export function fetchReleases(client: PreviewClient) {
+  return client
+    .withConfig({apiVersion: '2025-02-19', perspective: 'raw', useCdn: false, stega: false})
+    .fetch<ReleaseDocument[] | null>(RELEASES_QUERY)
+    .then((releases) => releases ?? [])
+}
+
+function rawClient(client: PreviewClient) {
+  return client.withConfig({perspective: 'raw', useCdn: false, stega: false})
+}
+
+export function createPreviewBar(options: PreviewBarOptions) {
+  const studioPath = options.studioPath ?? '/studio'
+  const basePath = options.basePath ?? PREVIEW_BAR_ROUTE
+  const search = options.search || null
+  const links = options.links || null
+  const linkRoute = links ? (links.route ?? PREVIEW_LINK_ROUTE) : PREVIEW_LINK_ROUTE
+  const ttlSeconds = links ? assertLinkTtl(links.ttlSeconds ?? PREVIEW_LINK_TTL_SECONDS) : 0
+
+  function store() {
+    if (!links) throw new Error('sanity-visual-editor: short links are not configured')
+    return typeof links.store === 'function' ? links.store() : links.store
+  }
+
+  /** The bar page's data, or `null` outside preview (render a 404). */
+  async function loadBar(ctx: PreviewContext): Promise<PreviewBarData | null> {
+    if (!ctx.previewEnabled) return null
+    const [releasesResult, shareSecretResult] = await Promise.allSettled([
+      fetchReleases(ctx.client),
+      // Presentation's "Share this preview" secret exists only while an editor has sharing on.
+      // The bar only learns whether it exists; links are minted server-side.
+      links
+        ? rawClient(ctx.client).fetch<string | null>(fetchSharedAccessQuery)
+        : Promise.resolve(null),
+    ])
+    if (releasesResult.status === 'rejected') {
+      console.error('sanity-visual-editor: could not load content releases', releasesResult.reason)
+    }
+    if (shareSecretResult.status === 'rejected') {
+      console.error(
+        'sanity-visual-editor: could not read the preview share secret',
+        shareSecretResult.reason,
+      )
+    }
+    return {
+      brand: options.brand,
+      studioPath,
+      projectId: options.projectId ?? ctx.client.config?.().projectId ?? null,
+      basePath,
+      releases: releasesResult.status === 'fulfilled' ? activeReleases(releasesResult.value) : [],
+      releasesError: releasesResult.status === 'rejected',
+      sharing: shareSecretResult.status === 'fulfilled' && Boolean(shareSecretResult.value),
+      links: Boolean(links),
+      perspective: serializePerspective(ctx.perspective),
+      search: search ? searchKinds(search) : null,
+      pageDocuments: Boolean(options.pageDocuments),
+    }
+  }
+
+  /**
+   * POST `{ selected, excluded }`: sets the perspective cookie. The stack is built here from fresh
+   * release data, so the client only names a layer to select and layers to hide.
+   */
+  async function perspective(ctx: PreviewContext): Promise<Response> {
+    if (!ctx.previewEnabled) return status(404, 'Not found')
+    if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
+    const body = (await ctx.request.json().catch(() => ({}))) as {
+      selected?: unknown
+      excluded?: unknown
+    }
+    const selected = typeof body.selected === 'string' ? body.selected : DRAFTS
+    // Published and Drafts are stacks of their own; only a release needs the release list (so a
+    // token that can't read releases can still switch between the two).
+    let releases: ReleaseDocument[] = []
+    if (selected !== PUBLISHED && selected !== DRAFTS) {
+      try {
+        releases = activeReleases(await fetchReleases(ctx.client))
+      } catch (error) {
+        console.error('sanity-visual-editor: could not load content releases', error)
+        return status(503, 'Could not load content releases')
+      }
+    }
+    const releaseIds = releases.map(releaseIdOf)
+    if (selected !== PUBLISHED && selected !== DRAFTS && !releaseIds.includes(selected)) {
+      return status(400, 'Unknown perspective')
+    }
+    const excluded = Array.isArray(body.excluded)
+      ? body.excluded.filter(
+          (name): name is string =>
+            typeof name === 'string' && (name === DRAFTS || releaseIds.includes(name)),
+        )
+      : []
+    const stack = perspectiveStack({selected, releases, excluded})
+    return json(
+      {perspective: stack},
+      {
+        headers: {
+          'set-cookie': setCookieHeader(
+            ctx.request,
+            PERSPECTIVE_COOKIE,
+            serializePerspective(stack),
+          ),
+        },
+      },
+    )
+  }
+
+  /**
+   * POST: ends preview mode in place. Clears the perspective cookie; `disablePreview` clears the
+   * framework's preview cookie. The bar then asks the host to rerun its data, so no reload.
+   */
+  async function exit(
+    ctx: Pick<PreviewContext, 'request'>,
+    disablePreview: PreviewModeSwitch,
+  ): Promise<Response> {
+    if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
+    const headers = new Headers(PRIVATE_HEADERS)
+    headers.append('set-cookie', deleteCookieHeader(ctx.request, PERSPECTIVE_COOKIE))
+    await disablePreview(headers, ctx.request)
+    return new Response(null, {status: 204, headers})
+  }
+
+  /**
+   * GET `?type=&id=`: `{ href }`, the page a document opens, for search results picked in the
+   * Studio's own search (Studio layer). 404 for a type without a page or a document without a slug.
+   */
+  async function resolveHref(ctx: PreviewContext): Promise<Response> {
+    if (!ctx.previewEnabled || !search) return status(404, 'Not found')
+    const url = new URL(ctx.request.url)
+    const type = search.types?.find((candidate) => candidate.type === url.searchParams.get('type'))
+    const id = (url.searchParams.get('id') ?? '')
+      .replace(/^drafts\./, '')
+      .replace(/^versions\.[^.]+\./, '')
+    if (!type || !/^[\w.-]{1,128}$/.test(id)) return status(404, 'Not found')
+    const client = ctx.client.withConfig({
+      perspective: ctx.perspective,
+      stega: false,
+      useCdn: false,
+    })
+    // The type's own filter too, so a document the site doesn't show (an archived product) has no
+    // page here either.
+    const filter = type.filter ? ` && (${type.filter})` : ''
+    const slug = await client.fetch<string | null>(
+      `*[_id == $id${filter}][0]{"slug": ${type.fields.slug}}.slug`,
+      {id},
+    )
+    if (!slug) return status(404, 'No page for this document')
+    return json({href: type.href(slug)})
+  }
+
+  /**
+   * GET `?path=`: `{ document: { _id, _type } | null }`, the document the page at `path` shows,
+   * from `pageDocuments`. The ID is the published ID, whatever version the perspective shows.
+   */
+  async function pageDocument(ctx: PreviewContext): Promise<Response> {
+    if (!ctx.previewEnabled || !options.pageDocuments) return status(404, 'Not found')
+    const path = new URL(ctx.request.url).searchParams.get('path') ?? '/'
+    const rule = findPageDocumentRule(options.pageDocuments, path)
+    if (!rule) return json({document: null})
+    const client = ctx.client.withConfig({
+      perspective: ctx.perspective,
+      stega: false,
+      useCdn: false,
+    })
+    const document = await client.fetch<{_id: string; _type: string} | null>(
+      `*[${rule.filter}][0]{_id, _type}`,
+      rule.params,
+      {tag: 'preview-bar.page-document'},
+    )
+    return json({
+      document: document
+        ? {
+            _id: document._id.replace(/^drafts\./, '').replace(/^versions\.[^.]+\./, ''),
+            _type: document._type,
+          }
+        : null,
+    })
+  }
+
+  /**
+   * POST `{ pathname }`: mints a short link while Presentation's "Share this preview" is on (409
+   * when it is off). The store holds the page and perspective, never a secret. 403 for a session
+   * opened from a short link: recipients can't hand out links of their own.
+   */
+  async function share(ctx: PreviewContext): Promise<Response> {
+    if (!ctx.previewEnabled || !links) return status(404, 'Not found')
+    if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
+    if (ctx.linkSession) return status(403, 'Preview links can’t be shared from a preview link')
+    const body = (await ctx.request.json().catch(() => ({}))) as {pathname?: unknown}
+    const pathname = normalizePreviewPathname(body?.pathname)
+    if (!pathname) return status(400, 'Invalid pathname')
+    const shareSecret = await rawClient(ctx.client).fetch<string | null>(fetchSharedAccessQuery)
+    if (!shareSecret) return status(409, 'Preview sharing is off')
+    const link = createPreviewLink({
+      code: generatePreviewLinkCode(),
+      pathname,
+      perspective: serializePerspective(ctx.perspective),
+      ttlSeconds,
+      route: linkRoute,
+    })
+    try {
+      await store().put(link.key, link.value, link.ttlSeconds)
+    } catch (err) {
+      console.error('sanity-visual-editor: could not store a preview link', err)
+      return status(503, 'Preview links are not configured')
+    }
+    return json({url: new URL(link.path, ctx.request.url).href, expiresAt: link.expiresAt})
+  }
+
+  /**
+   * Opens `/p/<code>`: a 307 to the stored page with the perspective cookie and, through
+   * `enablePreview`, the framework's preview cookie. 404 for an unknown, malformed or expired
+   * code; 503 when the store can't be read. Render your expired-link page for those two.
+   */
+  async function openLink(
+    request: Request,
+    code: string,
+    enablePreview: PreviewModeSwitch,
+  ): Promise<Response> {
+    const result = await resolveLink(code)
+    if (result.status !== 200) {
+      return status(result.status, result.status === 404 ? 'Preview link not found' : 'Unavailable')
+    }
+    const {link} = result
+    const headers = new Headers(PRIVATE_HEADERS)
+    headers.set('location', link.pathname)
+    headers.append(
+      'set-cookie',
+      setCookieHeader(request, PERSPECTIVE_COOKIE, serializePerspective(link.perspective)),
+    )
+    await enablePreview(headers, request, {expiresAt: link.expiresAt})
+    return new Response(null, {status: 307, headers})
+  }
+
+  /**
+   * Looks a short link up: `200` with the stored page, perspective and expiry (ms since the
+   * epoch), `404` for an unknown, malformed or expired code, `503` when the store can't be read.
+   * Expiry is checked here too (`createdAt` + `ttlSeconds`), so a store that ignores the TTL
+   * doesn't make links permanent. For adapters that set cookies through their framework's own
+   * API; `openLink` builds the whole response.
+   */
+  async function resolveLink(code: string): Promise<
+    | {
+        status: 200
+        link: {pathname: string; perspective: PreviewPerspective; expiresAt: number}
+      }
+    | {status: 404 | 503}
+  > {
+    if (!links || !isPreviewLinkCode(code)) return {status: 404}
+    let stored: unknown
+    try {
+      stored = await store().get(previewLinkKey(code))
+    } catch (err) {
+      console.error('sanity-visual-editor: could not read a preview link', err)
+      return {status: 503}
+    }
+    const link = parsePreviewLinkValue(stored)
+    if (!link) return {status: 404}
+    // A `createdAt` in the future (beyond a minute of clock skew) isn't one we wrote.
+    const now = Date.now()
+    const expiresAt = previewLinkExpiry(link, ttlSeconds)
+    if (expiresAt === null || expiresAt <= now || expiresAt > now + ttlSeconds * 1000 + 60_000) {
+      return {status: 404}
+    }
+    return {
+      status: 200,
+      link: {pathname: link.pathname, perspective: parsePerspective(link.perspective), expiresAt},
+    }
+  }
+
+  return {
+    options: {...options, studioPath, basePath, linkRoute},
+    resolveLink,
+    loadBar,
+    perspective,
+    exit,
+    resolveHref,
+    pageDocument,
+    share,
+    openLink,
+  }
+}
+
+export type PreviewBar = ReturnType<typeof createPreviewBar>
+
+export const createVisualEditor = createPreviewBar
+export type VisualEditor = PreviewBar

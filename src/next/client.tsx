@@ -6,9 +6,8 @@
  * stays a few KB.
  */
 import {usePathname, useRouter} from 'next/navigation'
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useState} from 'react'
 
-import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 
@@ -52,43 +51,4 @@ export function PreviewBarHost({basePath}: {basePath?: string}) {
   return null
 }
 
-type BarModule = typeof import('../bar')
-
-/**
- * Mounts a React root from the lazily loaded bar module into this component's element. The
- * cancellation check runs before mounting, so React's development double-run of effects never
- * mounts two roots on one element.
- */
-function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void, deps: unknown[]) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    let unmount: (() => void) | undefined
-    let cancelled = false
-    import('../bar').then((bar) => {
-      if (!cancelled) unmount = mount(bar, element)
-    })
-    return () => {
-      cancelled = true
-      unmount?.()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
-  return ref
-}
-
-/** The bar itself, for `app/__visual-editor/page.tsx`. */
-export function PreviewBarFrame({data}: {data: PreviewBarData}) {
-  const ref = useMounted(({mountPreviewBar}, element) => mountPreviewBar(element, data), [data])
-  return <div ref={ref} style={{height: '100%'}} />
-}
-
-/** The expired-link page, for `/p/[code]` and its `not-found.tsx`. */
-export function PreviewLinkErrorFrame(props: PreviewLinkErrorData) {
-  const ref = useMounted(
-    ({mountPreviewLinkError}, element) => mountPreviewLinkError(element, props),
-    [props.expired, props.brand, props.studioPath],
-  )
-  return <div ref={ref} />
-}
+export {PreviewBarFrame, PreviewLinkErrorFrame} from '../react/frames'

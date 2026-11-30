@@ -1,6 +1,6 @@
 # sanity-plugin-visual-editor
 
-Visual Editor, preview bar, click-to-edit overlays, short preview links, and Cloudflare realtime live edits for **Sanity + SvelteKit** (and Next.js).
+Visual Editor, preview bar, click-to-edit overlays, short preview links, and Cloudflare realtime live edits for **Sanity + SvelteKit**, Next.js, and React Router / Hydrogen.
 
 ## What you get
 
@@ -172,18 +172,156 @@ on a remote site to ask first and skip the failed attempt. Where a socket can't 
 long-polls the hub with the same token. A poll through your own function can pass `?timeout=`
 (5–25 s) to answer before the function's time limit.
 
+## Hydrogen and React Router
+
+`sanity-plugin-visual-editor/react-router` works for any React Router v7+ app; Hydrogen apps are
+React Router apps. React Router has no preview mode of its own, so the adapter keeps one: a
+signed, expiring cookie set when the Studio opens `/api/preview-mode/enable` with a valid
+preview secret. On Oxygen, the hub is remote (see above).
+
+### 1. Studio
+
+Point Presentation at the adapter's enable route:
+
+```ts
+visualEditor({
+  previewUrl: {origin: 'https://shop.example', previewMode: {enable: '/api/preview-mode/enable'}},
+})
+```
+
+### 2. Server (`app/lib/visual-editor.server.ts`)
+
+```ts
+import {createClient} from '@sanity/client'
+import {
+  createReactRouterVisualEditor,
+  remotePreviewHub,
+} from 'sanity-plugin-visual-editor/react-router'
+
+export function createVisualEditor(env: Env) {
+  return createReactRouterVisualEditor({
+    secret: env.SANITY_PREVIEW_SECRET, // a long random value; signs the preview cookies
+    client: createClient({
+      projectId: env.SANITY_PROJECT_ID,
+      dataset: env.SANITY_DATASET,
+      apiVersion: '2025-02-19',
+      token: env.SANITY_API_READ_TOKEN,
+      useCdn: false,
+    }),
+    brand: {title: 'My Store'},
+    studioPath: 'https://my-store.sanity.studio',
+    pageDocuments: MAIN_DOCUMENTS,
+    hub: () => remotePreviewHub({url: env.PREVIEW_HUB_URL, secret: env.PREVIEW_HUB_SECRET}),
+  })
+}
+```
+
+It's cheap to build: create it per request where `env` is in scope. Short links need a store
+(`links: {store}`); Oxygen has no KV, so leave `links` out until hub-backed link storage lands.
+
+### 3. Server entry (`server.ts`)
+
+Run it before React Router, and put the request's preview state in the load context:
+
+```ts
+export default {
+  async fetch(request: Request, env: Env, executionContext: ExecutionContext) {
+    const visualEditor = createVisualEditor(env)
+    const handled = await visualEditor.handle(request)
+    if (handled) return handled
+    const preview = await visualEditor.preview(request)
+
+    // Hydrogen: createHydrogenContext({...}, {visualEditor: preview}) in app/lib/context.ts
+    const hydrogenContext = await createHydrogenRouterContext(request, env, executionContext, {
+      visualEditor: preview,
+    })
+    const handleRequest = createRequestHandler({
+      build: await import('virtual:react-router/server-build'),
+      mode: process.env.NODE_ENV,
+      getLoadContext: () => hydrogenContext,
+    })
+    // Preview responses become `private, no-store`, so Oxygen's cache never keeps drafts.
+    return visualEditor.finalize(preview, await handleRequest(request))
+  },
+}
+```
+
+### 4. Loaders and the root route
+
+```tsx
+// any loader: reads through the hub in preview (cached, updated live), else Sanity's CDN
+export async function loader({context}: Route.LoaderArgs) {
+  return {page: await context.visualEditor.fetch(PAGE_QUERY, {slug: 'home'})}
+}
+
+// app/root.tsx
+import {VisualEditor} from 'sanity-plugin-visual-editor/react-router/client'
+
+export async function loader({context}: Route.LoaderArgs) {
+  return {visualEditor: context.visualEditor.props}
+}
+
+export default function App({loaderData}: Route.ComponentProps) {
+  return (
+    <>
+      <Outlet />
+      <VisualEditor {...loaderData.visualEditor} />
+    </>
+  )
+}
+```
+
+`<VisualEditor>` mounts the bar (or answers the Studio's Visual Editor inside its frame), follows
+the hub, and revalidates loaders when content changes. It loads nothing outside preview.
+
+### 5. The bar's route (`app/routes.ts`)
+
+```ts
+route('__visual-editor', 'routes/visual-editor.tsx')
+```
+
+```tsx
+// app/routes/visual-editor.tsx
+import {PreviewBarFrame} from 'sanity-plugin-visual-editor/react-router/client'
+
+export const loader = ({request, context}: Route.LoaderArgs) =>
+  createVisualEditor(context.env).loadBar(request)
+
+export default function VisualEditorBar({loaderData}: Route.ComponentProps) {
+  return <PreviewBarFrame data={loaderData} />
+}
+```
+
+With flat file routes, name the file `app/routes/[__visual-editor].tsx`: a leading `_` otherwise
+makes a pathless layout. The bar's page is framed by the host and should fill it alone: have the
+root layout skip the store's header, footer and cart on this path.
+
+### 6. Content Security Policy (Hydrogen)
+
+Hydrogen's `createContentSecurityPolicy` blocks both the direct hub connection and the Studio's
+iframe. Allow them in `entry.server.tsx`:
+
+```ts
+createContentSecurityPolicy({
+  shop: {checkoutDomain, storeDomain},
+  connectSrc: ['wss://preview-hub.example.workers.dev', 'https://preview-hub.example.workers.dev'],
+  frameAncestors: ['https://my-store.sanity.studio'],
+})
+```
+
 ## Subpath Exports
 
-| Subpath                                             | Purpose                                                                                                                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `sanity-plugin-visual-editor`                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                        |
-| `sanity-plugin-visual-editor/studio`                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                             |
-| `sanity-plugin-visual-editor/sveltekit`             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                            |
-| `sanity-plugin-visual-editor/server`                | Framework-agnostic server handlers, `createPreviewHubClient`, `remotePreviewHub`, `kvStore`, `renderPreviewLinkErrorHtml` |
-| `sanity-plugin-visual-editor/host`                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)          |
-| `sanity-plugin-visual-editor/bar`                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                           |
-| `sanity-plugin-visual-editor/cloudflare`            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                             |
-| `sanity-plugin-visual-editor/next` & `/next/client` | Next.js App Router adapter                                                                                                |
+| Subpath                                                             | Purpose                                                                                                                                                |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                     |
+| `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                          |
+| `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                         |
+| `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewHubClient`, `remotePreviewHub`, `kvStore`, `renderPreviewLinkErrorHtml` |
+| `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                       |
+| `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                        |
+| `sanity-plugin-visual-editor/cloudflare`                            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                                                          |
+| `sanity-plugin-visual-editor/react-router` & `/react-router/client` | React Router / Hydrogen adapter (`createReactRouterVisualEditor`, `<VisualEditor>`)                                                                    |
+| `sanity-plugin-visual-editor/next` & `/next/client`                 | Next.js App Router adapter                                                                                                                             |
 
 ## Verification
 

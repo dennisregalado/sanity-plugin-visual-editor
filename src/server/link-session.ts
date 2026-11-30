@@ -42,12 +42,16 @@ function fromBase64Url(value: string) {
 }
 
 /** A link-session cookie value valid until `expiresAt` (ms since the epoch). */
-export async function signLinkSession(secret: string, expiresAt: number) {
+export function signLinkSession(secret: string, expiresAt: number) {
+  return sign(LABEL, secret, expiresAt)
+}
+
+async function sign(label: string, secret: string, expiresAt: number) {
   const expires = String(Math.floor(expiresAt / 1000))
   const signature = await crypto.subtle.sign(
     'HMAC',
     await key(secret),
-    encoder.encode(LABEL + expires),
+    encoder.encode(label + expires),
   )
   return `${expires}.${toBase64Url(signature)}`
 }
@@ -56,10 +60,19 @@ export async function signLinkSession(secret: string, expiresAt: number) {
  * When a link-session cookie value expires (ms since the epoch), or `null` when it is malformed,
  * forged or expired. The signature check is `crypto.subtle.verify`'s, which is constant-time.
  */
-export async function verifyLinkSession(
+export function verifyLinkSession(
   secret: string,
   value: string | undefined | null,
   now = Date.now(),
+): Promise<number | null> {
+  return verify(LABEL, secret, value, now)
+}
+
+async function verify(
+  label: string,
+  secret: string,
+  value: string | undefined | null,
+  now: number,
 ): Promise<number | null> {
   if (!value || value.length > 128) return null
   const match = /^(\d{1,12})\.([A-Za-z0-9_-]+)$/.exec(value)
@@ -72,7 +85,30 @@ export async function verifyLinkSession(
     'HMAC',
     await key(secret),
     signature,
-    encoder.encode(LABEL + match[1]),
+    encoder.encode(label + match[1]),
   )
   return valid ? expiresAt : null
+}
+
+/**
+ * Preview-session cookies, for adapters that turn preview mode on themselves (React Router,
+ * Hydrogen) rather than through a framework's own draft mode. Same format as a link session, but
+ * signed under another label: neither can stand in for the other, so a link's recipient can't
+ * turn a link session into an editor's session.
+ */
+const PREVIEW_LABEL = 'sanity-preview-bar/preview-session/v1:'
+
+/** The preview-session cookie's default name. */
+export const PREVIEW_SESSION_COOKIE = '__sanity_preview'
+
+export function signPreviewSession(secret: string, expiresAt: number) {
+  return sign(PREVIEW_LABEL, secret, expiresAt)
+}
+
+export function verifyPreviewSession(
+  secret: string,
+  value: string | undefined | null,
+  now = Date.now(),
+): Promise<number | null> {
+  return verify(PREVIEW_LABEL, secret, value, now)
 }

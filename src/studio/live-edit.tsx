@@ -151,32 +151,33 @@ function createTransport(endpoint: string, studioPath: string, source: string) {
   }
 
   /**
-   * Where to open the edit socket: on the hub itself when the site's hub is remote (the site
-   * answers a plain GET with a URL carrying a live-edit token), else the same-origin route.
-   * `null` without a live-edit session (401).
+   * How to reach the hub: `try` the same-origin socket and ask only if it fails to open, or what
+   * asking found (`same-origin` for a service binding, `direct` for a remote hub, whose URL
+   * carries a short-lived live-edit token and so is asked for on every open).
    */
-  async function socketUrl(): Promise<URL | null> {
-    const url = new URL(`${endpoint}/socket`, location.href)
+  let route: 'try' | 'same-origin' | 'direct' = 'try'
+
+  /** The hub's direct socket URL, or `null` (no live-edit session, or not a remote hub). */
+  async function directUrl(): Promise<URL | null> {
     try {
-      const response = await fetch(url, {
+      const response = await fetch(`${endpoint}/socket`, {
         credentials: 'same-origin',
         headers: {accept: 'application/json'},
       })
+      // 401: no session yet; ask again once one starts.
       if (response.status === 401) return null
       if (response.ok && (response.headers.get('content-type') ?? '').includes('json')) {
+        route = 'direct'
         return new URL(((await response.json()) as HubConnectInfo).socket)
       }
+      route = 'same-origin'
     } catch {
-      // Try the same-origin upgrade.
+      // Unknown: stay on the same-origin socket.
     }
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    return url
+    return null
   }
 
-  /** Open the edit socket; `null` if it closes first (no session cookie, or no hub). */
-  async function openSocket(): Promise<WebSocket | null> {
-    const url = await socketUrl()
-    if (!url) return null
+  function connect(url: URL): Promise<WebSocket | null> {
     return new Promise((resolve) => {
       const ws = new WebSocket(url)
       let ping: ReturnType<typeof setInterval> | undefined
@@ -194,6 +195,21 @@ function createTransport(endpoint: string, studioPath: string, source: string) {
         resolve(null)
       })
     })
+  }
+
+  /** Open the edit socket; `null` if it closes first (no session cookie, or no hub). */
+  async function openSocket(): Promise<WebSocket | null> {
+    if (route === 'direct') {
+      const url = await directUrl()
+      return url ? connect(url) : null
+    }
+    const url = new URL(`${endpoint}/socket`, location.href)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = await connect(url)
+    if (ws || route === 'same-origin') return ws
+    // The same-origin socket didn't open: the hub may be remote.
+    const direct = await directUrl()
+    return direct ? connect(direct) : null
   }
 
   /** The edit socket, opened on first use and reopened after it drops. */

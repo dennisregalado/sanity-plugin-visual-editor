@@ -87,6 +87,8 @@ describe('subscribePreviewEvents status', () => {
     const statuses: PreviewLiveStatus[] = []
     const stop = subscribePreviewEvents(() => {}, {onStatus: (status) => statuses.push(status)})
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    // A service-binding site: the socket opens with no request before it.
+    expect(globalThis.fetch).not.toHaveBeenCalled()
     expect(String(FakeWebSocket.instances[0]!.url)).toBe('ws://localhost:5173/api/preview/socket')
     FakeWebSocket.instances[0]!.open()
     expect(statuses).toEqual(['connected'])
@@ -165,15 +167,29 @@ describe('subscribePreviewEvents status', () => {
         {headers: {'content-type': 'application/json'}},
       )
 
-    test('opens the socket on the hub with the token and cursor', async () => {
+    test('asks for hub URLs only after the same-origin socket fails', async () => {
       installSocket()
       globalThis.fetch = vi.fn(() => Promise.resolve(connect())) as unknown as typeof fetch
       const statuses: PreviewLiveStatus[] = []
       const stop = subscribePreviewEvents(() => {}, {onStatus: (status) => statuses.push(status)})
       await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
-      expect(String(FakeWebSocket.instances[0]!.url)).toBe('wss://hub.example/socket?token=T1')
-      FakeWebSocket.instances[0]!.open()
+      expect(String(FakeWebSocket.instances[0]!.url)).toBe('ws://localhost:5173/api/preview/socket')
+      expect(globalThis.fetch).not.toHaveBeenCalled()
+      FakeWebSocket.instances[0]!.close()
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2))
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+      expect(String(FakeWebSocket.instances[1]!.url)).toBe('wss://hub.example/socket?token=T1')
+      FakeWebSocket.instances[1]!.open()
       expect(statuses).toEqual(['connected'])
+      stop()
+    })
+
+    test('with `direct`, asks first and opens the socket on the hub', async () => {
+      installSocket()
+      globalThis.fetch = vi.fn(() => Promise.resolve(connect())) as unknown as typeof fetch
+      const stop = subscribePreviewEvents(() => {}, {direct: true})
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+      expect(String(FakeWebSocket.instances[0]!.url)).toBe('wss://hub.example/socket?token=T1')
       stop()
     })
 
@@ -196,7 +212,7 @@ describe('subscribePreviewEvents status', () => {
         })
       }) as unknown as typeof fetch
 
-      const stop = subscribePreviewEvents(() => {})
+      const stop = subscribePreviewEvents(() => {}, {direct: true})
       await fallBackToPolling()
       await vi.advanceTimersByTimeAsync(2_000)
       expect(polls[0]).toEqual({url: 'https://hub.example/events?token=T1', credentials: 'omit'})
@@ -212,8 +228,12 @@ describe('subscribePreviewEvents status', () => {
         Promise.resolve(new Response(null, {status: 204})),
       ) as unknown as typeof fetch
       const stop = subscribePreviewEvents(() => {})
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+      FakeWebSocket.instances[0]!.close()
       await new Promise((resolve) => setTimeout(resolve, 10))
-      expect(FakeWebSocket.instances).toHaveLength(0)
+      // One probe after the failed socket; no retry and no polling.
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+      expect(FakeWebSocket.instances).toHaveLength(1)
       stop()
     })
   })

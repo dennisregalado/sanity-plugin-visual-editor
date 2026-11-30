@@ -165,8 +165,10 @@ open sockets. A site hosted elsewhere reaches it over HTTPS:
 Each query and unsaved edit from the site's server is signed: an HMAC over the method, path,
 perspective, live-edit flag and body, valid for 60 s. Serverless functions can't hold WebSockets,
 so browsers connect to the hub directly. The site's socket route answers a plain `GET` with hub
-URLs carrying a 10-minute token for the request's perspective, and `subscribePreviewEvents` and the
-Studio's live-edit plugin use them automatically. Where a socket can't open, the browser
+URLs carrying a 10-minute token for the request's perspective. `subscribePreviewEvents` and the
+Studio's live-edit plugin ask for them when the same-origin socket fails to open, so a Cloudflare
+site sends no request before its socket. Pass `subscribePreviewEvents(onChange, {direct: true})`
+on a remote site to ask first and skip the failed attempt. Where a socket can't open, the browser
 long-polls the hub with the same token. A poll through your own function can pass `?timeout=`
 (5–25 s) to answer before the function's time limit.
 

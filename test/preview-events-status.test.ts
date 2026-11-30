@@ -77,6 +77,27 @@ describe('subscribePreviewEvents status', () => {
     stop()
   })
 
+  test('sends its params (a live ticket) with the socket and every poll', async () => {
+    installSocket()
+    vi.useFakeTimers()
+    const urls: string[] = []
+    globalThis.fetch = vi.fn((url: URL | string, init?: RequestInit) => {
+      urls.push(String(url))
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        )
+      })
+    }) as typeof fetch
+    const stop = subscribePreviewEvents(() => {}, {params: {ticket: 'drafts.1.sig'}})
+    expect(FakeWebSocket.instances[0]!.url.toString()).toBe(
+      'ws://localhost:5173/api/preview/socket?ticket=drafts.1.sig',
+    )
+    await fallBackToPolling()
+    expect(urls).toEqual(['http://localhost:5173/api/preview/events?ticket=drafts.1.sig'])
+    stop()
+  })
+
   test('reports polling when the socket never opens and falls back', async () => {
     installSocket()
     vi.useFakeTimers()

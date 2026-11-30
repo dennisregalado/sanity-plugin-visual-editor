@@ -51,7 +51,8 @@ vi.mock('next/navigation', () => ({
   },
 }))
 
-const {createNextPreviewBar} = await import('../src/next')
+const {createNextPreviewBar, createNextVisualEditor} = await import('../src/next')
+const {verifyLiveTicket} = await import('../src/server/preview-hub')
 
 const client = {
   withConfig: () => client,
@@ -208,5 +209,71 @@ describe('createNextPreviewBar', () => {
     )
     expect(open).toMatchObject({kind: 'redirect', target: '/p/AAAAAAAAAAAA'})
     expect(state.enabled).toBe(0)
+  })
+})
+
+describe('createNextVisualEditor', () => {
+  const hubCalls: {url: string; perspective: string | null}[] = []
+  const service = {
+    async fetch(input: string | Request, init?: RequestInit) {
+      hubCalls.push({
+        url: String(input),
+        perspective: new Headers(init?.headers).get('x-preview-perspective'),
+      })
+      if (String(input).endsWith('/query')) return Response.json({result: {title: 'Draft'}})
+      return Response.json({entries: 1})
+    },
+  }
+  const editor = (hub: boolean) =>
+    createNextVisualEditor({
+      brand: {title: 'Acme'},
+      client: client as never,
+      secret: 's3cret',
+      ...(hub ? {hub: () => service} : {}),
+    })
+
+  beforeEach(() => {
+    state.draft = true
+    state.cookies.clear()
+    hubCalls.length = 0
+  })
+
+  test('live() signs a ticket for the request perspective, in draft mode only', async () => {
+    state.cookies.set('sanity-preview-perspective', 'rABC,drafts')
+    const live = await editor(true).live()
+    expect(await verifyLiveTicket('s3cret', live?.ticket)).toBe('rABC,drafts')
+
+    state.cookies.set('sanity-preview-perspective', 'published')
+    expect(await editor(true).live()).toBeNull()
+    state.cookies.clear()
+    state.draft = false
+    expect(await editor(true).live()).toBeNull()
+    state.draft = true
+    expect(await editor(false).live()).toBeNull()
+  })
+
+  test('hub() reads through the hub for the request perspective', async () => {
+    const hub = await editor(true).hub()
+    expect(await hub?.query('*[_id == $id][0]', {id: 'a'})).toEqual({title: 'Draft'})
+    expect(hubCalls[0]).toEqual({url: 'https://preview-hub.internal/query', perspective: 'drafts'})
+    state.draft = false
+    expect(await editor(true).hub()).toBeNull()
+  })
+
+  test('routes answer the hub routes (draft mode opens stats) and 404 the rest', async () => {
+    const next = editor(true)
+    const stats = await next.routes.GET(new Request('https://shop.example/api/preview/hub/stats'))
+    expect(await stats.json()).toEqual({entries: 1})
+    const other = await next.routes.GET(new Request('https://shop.example/api/preview/nope'))
+    expect(other.status).toBe(404)
+    state.draft = false
+    const closed = await next.routes.GET(new Request('https://shop.example/api/preview/hub/stats'))
+    expect(closed.status).toBe(403)
+  })
+
+  test('keeps the preview bar surface', async () => {
+    const next = editor(false)
+    expect(await next.loadBar()).toMatchObject({brand: {title: 'Acme'}})
+    expect(typeof next.handlers.GET).toBe('function')
   })
 })

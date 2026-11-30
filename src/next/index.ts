@@ -175,7 +175,14 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
 export type NextPreviewBar = ReturnType<typeof createNextPreviewBar>
 
 /** What a draft-mode page hands its tab to follow the hub: see `PreviewBarHost`'s `live`. */
-export type LiveTicket = {ticket: string}
+export type LiveTicket = {
+  ticket: string
+  /**
+   * Different on every server render. The tab sees a new value when a refreshed page has
+   * committed, which is when it may start the next refresh.
+   */
+  rendered?: string
+}
 
 export type NextVisualEditorOptions = PreviewBarOptions & {
   /** A server Sanity client with a read token (e.g. `client.withConfig({token})`). */
@@ -241,7 +248,9 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
      */
     async live(): Promise<LiveTicket | null> {
       const name = await requestHub()
-      return name ? {ticket: await createLiveTicket(getSecret(), name)} : null
+      if (!name) return null
+      const rendered = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`
+      return {ticket: await createLiveTicket(getSecret(), name), rendered}
     },
 
     /**

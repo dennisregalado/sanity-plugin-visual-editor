@@ -6,12 +6,13 @@
  * stays a few KB.
  */
 import {usePathname, useRouter} from 'next/navigation'
-import {useCallback, useEffect, useRef, useState, useTransition} from 'react'
+import {useEffect, useRef, useState, useTransition} from 'react'
 
 import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
+import {createRefreshQueue, type RefreshQueue} from './refresh-queue'
 
 /** The hub a ticket names (`<hub>.<expires>.<signature>`), to tell when the tab must move. */
 function ticketHub(ticket: string | undefined) {
@@ -28,31 +29,32 @@ function ticketHub(ticket: string | undefined) {
  *
  * With `live` (`await visualEditor.live()`), it follows the realtime preview hub and calls
  * `router.refresh()` when a result the page read changes: the Server Components run again and
- * read the new result from the hub. One refresh at a time; changes that arrive meanwhile are
- * picked up by one more.
+ * read the new result from the hub. One refresh at a time (`createRefreshQueue`); changes that
+ * arrive meanwhile are picked up by one more.
  */
 export function PreviewBarHost({basePath, live}: {basePath?: string; live?: LiveTicket | null}) {
   const router = useRouter()
   const pathname = usePathname()
   const [host, setHost] = useState<Host | null>(null)
   const [refreshing, startRefresh] = useTransition()
-  const refreshingRef = useRef(false)
-  const stale = useRef(false)
-  refreshingRef.current = refreshing
+  // The queue outlives renders; it always refreshes with the current router.
+  const routerRef = useRef(router)
+  routerRef.current = router
+  const queue = useRef<RefreshQueue | null>(null)
+  queue.current ??= createRefreshQueue(() => startRefresh(() => routerRef.current.refresh()))
+  const refresh = queue.current.request
 
-  const refresh = useCallback(() => {
-    if (refreshingRef.current) {
-      stale.current = true
-      return
-    }
-    startRefresh(() => router.refresh())
-  }, [router])
-
+  // A refreshed page has committed when the server's render stamp changes: run the refresh that
+  // waited, if any. (The transition alone isn't enough: Next ends it before the new page
+  // arrives.) Without a stamp (an older server), fall back to the transition.
+  const rendered = live?.rendered
   useEffect(() => {
-    if (refreshing || !stale.current) return
-    stale.current = false
-    startRefresh(() => router.refresh())
-  }, [refreshing, router])
+    if (rendered) queue.current?.settled()
+  }, [rendered])
+  useEffect(() => {
+    if (!rendered && !refreshing) queue.current?.settled()
+  }, [rendered, refreshing])
+  useEffect(() => () => queue.current?.dispose(), [])
 
   // The ticket changes hourly (and with the perspective); the socket only moves with its hub.
   const hub = ticketHub(live?.ticket)

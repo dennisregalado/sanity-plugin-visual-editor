@@ -426,23 +426,34 @@ export function handleVisualEditor(options: HandleVisualEditorOptions) {
     // 3. Realtime preview hub & Studio live-edit endpoints (HTTP + WebSocket 101 upgrades).
     if (liveEdit) {
       if (pathname === socketPath || pathname === liveEditSocketPath) {
-        if (event.request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+        // A plain GET asks how to connect: a remote hub answers with URLs the browser opens on
+        // the hub itself; a service binding answers 426, and the browser upgrades here.
+        const upgrade = event.request.headers.get('upgrade')?.toLowerCase() === 'websocket'
+        if (!upgrade && method !== 'GET') {
           return new Response('Expected a WebSocket', {status: 426, headers: NO_STORE})
         }
+        let hub: PreviewHub | null
         if (pathname === liveEditSocketPath) {
           if (!(await verifyLiveEditToken(liveEditSecret(), event.cookies.get(liveEditCookie)))) {
             return new Response('No live-edit session', {status: 401, headers: NO_STORE})
           }
-          const hub = liveEdit.hubFor('drafts')
+          hub = liveEdit.hubFor('drafts')
           if (!hub) return new Response('No preview hub', {status: 503, headers: NO_STORE})
-          return hub.editSocket()
+        } else {
+          if (!sanity?.previewEnabled) {
+            return new Response('Preview mode only', {status: 403, headers: NO_STORE})
+          }
+          hub = liveEdit.previewHub(sanity.client as unknown as PreviewHubClientLike)
+          if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
         }
-        if (!sanity?.previewEnabled) {
-          return new Response('Preview mode only', {status: 403, headers: NO_STORE})
+        if (!upgrade) {
+          const connect = await hub.connect({liveEdit: pathname === liveEditSocketPath})
+          if (!connect) {
+            return new Response('Expected a WebSocket', {status: 426, headers: NO_STORE})
+          }
+          return Response.json(connect, {headers: NO_STORE})
         }
-        const hub = liveEdit.previewHub(sanity.client as unknown as PreviewHubClientLike)
-        if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
-        return hub.socket(event.url.search)
+        return pathname === liveEditSocketPath ? hub.editSocket() : hub.socket(event.url.search)
       }
 
       if (pathname === eventsPath && method === 'GET') {

@@ -2,7 +2,13 @@
  * Storefront subscriber for the realtime preview hub: opens a WebSocket first (falling back to
  * long polling where upgrades cannot open, such as Vite dev), resumes from its cursor, and calls
  * `onChange` with changed query keys, pushed results, and remote-query labels.
+ *
+ * It first asks the site's socket route how to connect (`GET`, `accept: application/json`). A
+ * site whose hub is remote (not on Cloudflare) answers with URLs on the hub itself, each with a
+ * short-lived token, and the browser connects there directly: no serverless function holds the
+ * socket or the poll. Otherwise the browser upgrades the same-origin route as before.
  */
+import type {HubConnectInfo} from '../core/hub-auth'
 
 export const PREVIEW_SOCKET_PATH = '/api/preview/socket'
 export const PREVIEW_EVENTS_PATH = '/api/preview/events'
@@ -75,6 +81,29 @@ export function subscribePreviewEvents(
   let results: Record<string, unknown> = {}
   let labels: Record<string, string[]> = {}
   let status: PreviewLiveStatus | null = null
+  /** Direct URLs from a remote hub, `null` for the same-origin routes, unset until asked. */
+  let direct: HubConnectInfo | null | undefined
+  /** Ask again shortly before the token expires; also forgotten after a refused connection. */
+  const directExpired = () => direct != null && direct.expiresAt - 30_000 < Date.now()
+
+  /** `'stop'` when the site says there is nothing to follow (no hub, or not in preview). */
+  const resolveDirect = async (): Promise<'stop' | void> => {
+    if (direct !== undefined && !directExpired()) return
+    try {
+      const response = await fetch(socketPath, {
+        headers: {accept: 'application/json'},
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
+      if (response.status === 204 || response.status === 403) return 'stop'
+      const type = response.headers.get('content-type') ?? ''
+      direct =
+        response.ok && type.includes('json') ? ((await response.json()) as HubConnectInfo) : null
+    } catch {
+      // Unknown: keep the previous answer, or try the same-origin routes.
+      if (direct === undefined) direct = null
+    }
+  }
 
   const setStatus = (next: PreviewLiveStatus) => {
     if (status === next) return
@@ -118,10 +147,11 @@ export function subscribePreviewEvents(
     if (pending.size && !timer) timer = setTimeout(flush, 0)
   }
 
-  const openSocket = (failures: number) => {
+  const openSocket = async (failures: number) => {
     if (controller.signal.aborted) return
-    const url = new URL(socketPath, location.href)
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    if ((await resolveDirect()) === 'stop' || controller.signal.aborted) return
+    const url = new URL(direct?.socket ?? socketPath, location.href)
+    if (!direct) url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     if (cursor) url.searchParams.set('after', cursor)
     let opened = false
     let timedOut = false
@@ -152,6 +182,8 @@ export function subscribePreviewEvents(
       if (socket === ws) socket = null
       if (controller.signal.aborted) return
       const nextFailures = opened ? 0 : failures + 1
+      // A refused direct socket may be an expired token: ask for a new one before retrying.
+      if (!opened && direct) direct = undefined
       // An unanswered upgrade (Vite dev) won't answer a retry either: fall back to long polling right away.
       if (timedOut || nextFailures >= SOCKET_ATTEMPTS) {
         void poll()
@@ -167,13 +199,17 @@ export function subscribePreviewEvents(
     setStatus('polling')
     while (!controller.signal.aborted) {
       try {
-        const url = cursor ? `${eventsPath}?after=${encodeURIComponent(cursor)}` : eventsPath
+        if ((await resolveDirect()) === 'stop') return
+        const url = new URL(direct?.events ?? eventsPath, location.href)
+        if (cursor) url.searchParams.set('after', cursor)
         const response = await fetch(url, {
-          credentials: 'same-origin',
+          credentials: direct?.events ? 'omit' : 'same-origin',
           signal: controller.signal,
         })
         // 204: no hub for this perspective (e.g. Published); 403: not in preview mode. Stop.
         if (response.status === 204 || response.status === 403) return
+        // The hub refused the token (expired): ask the site for a new one.
+        if (response.status === 401 && direct) direct = undefined
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         fails = 0
         setStatus('polling')
@@ -187,7 +223,7 @@ export function subscribePreviewEvents(
     }
   }
 
-  openSocket(0)
+  void openSocket(0)
 
   return () => {
     controller.abort()

@@ -1,4 +1,5 @@
 import {createContext, useCallback, useContext, useEffect, useRef, type ReactNode} from 'react'
+import type {HubConnectInfo} from '../core/hub-auth'
 import {useEditor} from '@portabletext/editor'
 import {
   definePlugin,
@@ -149,11 +150,34 @@ function createTransport(endpoint: string, studioPath: string, source: string) {
     return session
   }
 
+  /**
+   * Where to open the edit socket: on the hub itself when the site's hub is remote (the site
+   * answers a plain GET with a URL carrying a live-edit token), else the same-origin route.
+   * `null` without a live-edit session (401).
+   */
+  async function socketUrl(): Promise<URL | null> {
+    const url = new URL(`${endpoint}/socket`, location.href)
+    try {
+      const response = await fetch(url, {
+        credentials: 'same-origin',
+        headers: {accept: 'application/json'},
+      })
+      if (response.status === 401) return null
+      if (response.ok && (response.headers.get('content-type') ?? '').includes('json')) {
+        return new URL(((await response.json()) as HubConnectInfo).socket)
+      }
+    } catch {
+      // Try the same-origin upgrade.
+    }
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    return url
+  }
+
   /** Open the edit socket; `null` if it closes first (no session cookie, or no hub). */
-  function openSocket(): Promise<WebSocket | null> {
+  async function openSocket(): Promise<WebSocket | null> {
+    const url = await socketUrl()
+    if (!url) return null
     return new Promise((resolve) => {
-      const url = new URL(`${endpoint}/socket`, location.href)
-      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new WebSocket(url)
       let ping: ReturnType<typeof setInterval> | undefined
       // An upgrade nothing answers (Vite dev) neither opens nor closes: give up on it.

@@ -7,6 +7,10 @@ declare module 'cloudflare:workers' {
     protected readonly env: Env
     constructor(ctx: unknown, env: Env)
   }
+  export class WorkerEntrypoint<Env = unknown> {
+    protected readonly env: Env
+    constructor(ctx: unknown, env: Env)
+  }
 }
 
 declare class WebSocketPair {

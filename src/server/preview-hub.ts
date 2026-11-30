@@ -1,17 +1,97 @@
 /**
  * Client for the Cloudflare realtime preview hub Worker/DO, plus signed HMAC session tokens for
  * the Studio live-edit endpoints (`/api/preview/live-edit*`).
+ *
+ * The hub always runs on Cloudflare. A site on Cloudflare reaches it through a service binding;
+ * a site anywhere else (Oxygen, Vercel, Netlify, Node) reaches it over HTTPS with
+ * {@link remotePreviewHub}, and its browsers connect to the hub directly.
  */
+import {
+  createHubToken,
+  HUB_AUTH_HEADER,
+  HUB_LIVE_EDIT_HEADER as LIVE_EDIT_HEADER,
+  HUB_PERSPECTIVE_HEADER as PERSPECTIVE_HEADER,
+  type HubConnectInfo,
+  sha256,
+  signHubRequest,
+} from '../core/hub-auth'
 
 const HUB_ORIGIN = 'https://preview-hub.internal'
-/** Must match `PERSPECTIVE_HEADER` in the preview hub worker. */
-const PERSPECTIVE_HEADER = 'x-preview-perspective'
-/** Must match `LIVE_EDIT_HEADER` in the preview hub worker. */
-const LIVE_EDIT_HEADER = 'x-live-edit'
 
 /** Minimal Cloudflare Worker `Fetcher` shape (no `@cloudflare/workers-types` required). */
 export type PreviewHubFetcher = {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>
+  /**
+   * Set by {@link remotePreviewHub}: URLs a browser opens to reach the hub directly. A service
+   * binding has none; its browsers go through the site's own socket route.
+   */
+  connect?(perspective: string, liveEdit: boolean): Promise<HubConnectInfo>
+}
+
+export type RemotePreviewHubOptions = {
+  /** The hub worker's public origin, e.g. `https://preview-hub.example.workers.dev`. */
+  url: string
+  /** The hub worker's `PREVIEW_HUB_SECRET`. Keep it server-side. */
+  secret: string
+  /** Defaults to the global `fetch`. */
+  fetch?: typeof fetch
+}
+
+/**
+ * A hub reached over HTTPS rather than a service binding, for sites not on Cloudflare. Every
+ * request is signed with the shared secret; WebSockets can't be proxied through most serverless
+ * functions, so `socket()`/`editSocket()` answer `426` and browsers use `connect()` URLs instead.
+ *
+ * ```ts
+ * const {previewHub} = createPreviewHubClient(() =>
+ *   remotePreviewHub({url: env.PREVIEW_HUB_URL, secret: env.PREVIEW_HUB_SECRET}),
+ * )
+ * ```
+ */
+export function remotePreviewHub(options: RemotePreviewHubOptions): PreviewHubFetcher {
+  const origin = new URL(options.url).origin
+  const doFetch = options.fetch ?? fetch
+  return {
+    async fetch(input, init = {}) {
+      const request = new Request(input, init)
+      const url = new URL(request.url)
+      const path = `${url.pathname}${url.search}`
+      const headers = new Headers(request.headers)
+      if (headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        return new Response('A remote preview hub takes WebSockets directly from the browser', {
+          status: 426,
+        })
+      }
+      const body = request.method === 'GET' || request.method === 'HEAD' ? '' : await request.text()
+      headers.set(
+        HUB_AUTH_HEADER,
+        await signHubRequest(options.secret, {
+          method: request.method,
+          path,
+          perspective: headers.get(PERSPECTIVE_HEADER) ?? 'drafts',
+          liveEdit: headers.get(LIVE_EDIT_HEADER) === '1',
+          bodyHash: await sha256(body),
+        }),
+      )
+      return doFetch(`${origin}${path}`, {
+        method: request.method,
+        headers,
+        body: body || undefined,
+        signal: init.signal ?? undefined,
+      })
+    },
+    async connect(perspective, liveEdit) {
+      const {token, expiresAt} = await createHubToken(options.secret, {perspective, liveEdit})
+      const q = `?token=${encodeURIComponent(token)}`
+      const socket = new URL(`/socket${q}`, origin)
+      socket.protocol = socket.protocol === 'http:' ? 'ws:' : 'wss:'
+      return {
+        socket: socket.href,
+        events: liveEdit ? undefined : new URL(`/events${q}`, origin).href,
+        expiresAt,
+      }
+    },
+  }
 }
 
 /** Minimal Sanity client shape for reading the active perspective. */
@@ -39,6 +119,13 @@ export interface PreviewHub {
   editSocket(): Promise<Response>
   /** Show an unsaved Studio edit. Returns whether the hub applied it. */
   overlay(document: {_id: string; _type?: string}, seq: number): Promise<boolean>
+  /**
+   * For a remote hub ({@link remotePreviewHub}): URLs and a short-lived token the browser uses
+   * to open its socket (and long poll) on the hub itself. `null` for a service binding: the
+   * browser goes through the site's socket route. Pass `liveEdit` only after checking the
+   * editor's live-edit session.
+   */
+  connect(options?: {liveEdit?: boolean}): Promise<HubConnectInfo | null>
 }
 
 /**
@@ -94,6 +181,9 @@ export function createPreviewHubClient(getService: () => PreviewHubFetcher | und
         return service.fetch(`${HUB_ORIGIN}/socket`, {
           headers: {upgrade: 'websocket', [PERSPECTIVE_HEADER]: name, [LIVE_EDIT_HEADER]: '1'},
         })
+      },
+      async connect(options) {
+        return service.connect ? service.connect(name, options?.liveEdit === true) : null
       },
     }
   }

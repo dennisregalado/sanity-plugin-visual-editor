@@ -131,21 +131,57 @@ export const handle = sequence(handleSanity, visualEditor.handle)
 ### 6. Cloudflare Realtime Preview Hub Worker (`workers/preview-hub/src/index.ts`)
 
 ```ts
-export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
+export {PreviewHub, PreviewHubBinding, default} from 'sanity-plugin-visual-editor/cloudflare'
 ```
+
+With no `PREVIEW_HUB_SECRET`, the hub trusts every request: give it no public URL and reach it
+only through a service binding (`env.PREVIEW_HUB`).
+
+### Sites not on Cloudflare (Oxygen, Vercel, Netlify, Node)
+
+The hub always runs on Cloudflare. Durable Objects hold its caches, upstream Sanity streams and
+open sockets. A site hosted elsewhere reaches it over HTTPS:
+
+1. Give the hub worker a public URL (`workers_dev = true` or a route) and a secret:
+   `wrangler secret put PREVIEW_HUB_SECRET`. From then on, every request must be signed or carry
+   a browser token. Cloudflare sites that also use the hub point their binding at the
+   `PreviewHubBinding` entry point, which needs no signature and has no public URL:
+
+   ```jsonc
+   // the Cloudflare storefront's wrangler.jsonc
+   "services": [{"binding": "PREVIEW_HUB", "service": "preview-hub", "entrypoint": "PreviewHubBinding"}]
+   ```
+
+2. On the site, give the same secret to `remotePreviewHub` wherever you would pass the binding:
+
+   ```ts
+   import {remotePreviewHub} from 'sanity-plugin-visual-editor/server'
+
+   const hub = remotePreviewHub({url: env.PREVIEW_HUB_URL, secret: env.PREVIEW_HUB_SECRET})
+   createSvelteKitVisualEditor({...options, hub: () => hub})
+   // or, framework-neutral: const {previewHub, hubFor} = createPreviewHubClient(() => hub)
+   ```
+
+Each query and unsaved edit from the site's server is signed: an HMAC over the method, path,
+perspective, live-edit flag and body, valid for 60 s. Serverless functions can't hold WebSockets,
+so browsers connect to the hub directly. The site's socket route answers a plain `GET` with hub
+URLs carrying a 10-minute token for the request's perspective, and `subscribePreviewEvents` and the
+Studio's live-edit plugin use them automatically. Where a socket can't open, the browser
+long-polls the hub with the same token. A poll through your own function can pass `?timeout=`
+(5–25 s) to answer before the function's time limit.
 
 ## Subpath Exports
 
-| Subpath                                             | Purpose                                                                                                          |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `sanity-plugin-visual-editor`                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)               |
-| `sanity-plugin-visual-editor/studio`                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                    |
-| `sanity-plugin-visual-editor/sveltekit`             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                   |
-| `sanity-plugin-visual-editor/server`                | Framework-agnostic server handlers, `createPreviewHubClient`, `kvStore`, `renderPreviewLinkErrorHtml`            |
-| `sanity-plugin-visual-editor/host`                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`) |
-| `sanity-plugin-visual-editor/bar`                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                  |
-| `sanity-plugin-visual-editor/cloudflare`            | Cloudflare Durable Object `PreviewHub` + Worker fetch handler                                                    |
-| `sanity-plugin-visual-editor/next` & `/next/client` | Next.js App Router adapter                                                                                       |
+| Subpath                                             | Purpose                                                                                                                   |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `sanity-plugin-visual-editor`                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                        |
+| `sanity-plugin-visual-editor/studio`                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                             |
+| `sanity-plugin-visual-editor/sveltekit`             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                            |
+| `sanity-plugin-visual-editor/server`                | Framework-agnostic server handlers, `createPreviewHubClient`, `remotePreviewHub`, `kvStore`, `renderPreviewLinkErrorHtml` |
+| `sanity-plugin-visual-editor/host`                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)          |
+| `sanity-plugin-visual-editor/bar`                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                           |
+| `sanity-plugin-visual-editor/cloudflare`            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                             |
+| `sanity-plugin-visual-editor/next` & `/next/client` | Next.js App Router adapter                                                                                                |
 
 ## Verification
 

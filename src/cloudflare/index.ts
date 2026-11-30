@@ -1,6 +1,13 @@
-import {DurableObject} from 'cloudflare:workers'
+import {DurableObject, WorkerEntrypoint} from 'cloudflare:workers'
 import {LISTEN_QUERY, Mirror, baseId} from './mirror'
 import {parseSse, type SseEvent} from './sse'
+import {
+  HUB_AUTH_HEADER,
+  HUB_POLL_TIMEOUT_MIN_MS,
+  sha256,
+  verifyHubRequest,
+  verifyHubToken,
+} from '../core/hub-auth'
 
 /**
  * Realtime preview hub (LF-INIT-20). One instance per preview perspective, addressed by name
@@ -109,6 +116,13 @@ export interface PreviewHubEnv {
   SANITY_DATASET: string
   SANITY_API_VERSION: string
   SANITY_API_READ_TOKEN: string
+  /**
+   * Set it to give the hub a public URL (a route or `workers.dev`) for sites not on Cloudflare.
+   * Every request must then be signed by `remotePreviewHub()` with the same secret, or carry a
+   * browser token it minted. Unset, the hub trusts every request: keep it reachable only through
+   * service bindings.
+   */
+  PREVIEW_HUB_SECRET?: string
   PREVIEW_HUB: {
     getByName(name: string): {fetch(request: Request): Promise<Response>}
   }
@@ -296,8 +310,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#touch()
     const {0: client, 1: server} = new WebSocketPair()
     ;(server as WebSocket & {accept(): void}).accept()
-    // The storefront sets this only after checking the editor's live-edit session; this Worker
-    // has no public URL, so a browser cannot send it.
+    // The storefront sets this only after checking the editor's live-edit session. A browser
+    // cannot send it: without `PREVIEW_HUB_SECRET` this Worker has no public URL, and with it the
+    // entry point sets the header from a signed request or token only.
     const edits = request.headers.get(LIVE_EDIT_HEADER) === '1'
     if (!edits) this.#sockets.add(server)
     const close = () => {
@@ -351,13 +366,19 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
    */
   async #poll(request: Request): Promise<Response> {
     this.#touch()
-    const after = new URL(request.url).searchParams.get('after')
+    const search = new URL(request.url).searchParams
+    const after = search.get('after')
     const json = (body: unknown) =>
       Response.json(body, {headers: {'cache-control': 'no-store, no-transform'}})
+    // A poll through a serverless function must answer before the function's own time limit.
+    const asked = Number(search.get('timeout'))
+    const timeout = Number.isFinite(asked)
+      ? Math.min(POLL_TIMEOUT_MS, Math.max(HUB_POLL_TIMEOUT_MIN_MS, asked))
+      : POLL_TIMEOUT_MS
 
     this.#polling++
     try {
-      const deadline = Date.now() + POLL_TIMEOUT_MS
+      const deadline = Date.now() + timeout
       while (!request.signal?.aborted) {
         const message = this.#since(after)
         if (message) return json(message)
@@ -1014,20 +1035,97 @@ function sortKeys(params: QueryParams): QueryParams {
 const PERSPECTIVE_HEADER = 'x-preview-perspective'
 
 /**
- * Entry point for the storefront's service binding (this Worker has no public URL). It picks the
- * hub for the request's perspective with `getByName()` here, inside this Worker, so the instance
- * can read its perspective from `ctx.id.name`. Through Vite dev's platform proxy, a Durable
- * Object stub reached directly from the storefront arrives without its name.
+ * Entry point for the storefront's service binding and, with `PREVIEW_HUB_SECRET`, for sites
+ * elsewhere and their browsers. It picks the hub for the request's perspective with
+ * `getByName()` here, inside this Worker, so the instance can read its perspective from
+ * `ctx.id.name`. Through Vite dev's platform proxy, a Durable Object stub reached directly from
+ * the storefront arrives without its name.
  */
 export default {
-  fetch(request: Request, env: PreviewHubEnv) {
-    const perspective = request.headers.get(PERSPECTIVE_HEADER) ?? 'drafts'
-    if (!/^[\w.,-]{1,256}$/.test(perspective) || ['raw', 'published'].includes(perspective)) {
-      return new Response('Invalid perspective', {status: 400})
-    }
-    // One instance per deployed version: an instance with open upstream streams is not
-    // restarted on deploy and would keep running the old code. The old instance shuts down
-    // once it has had no tabs and no reads for IDLE_MS.
-    return env.PREVIEW_HUB.getByName(`${perspective}|${env.CF_VERSION_METADATA.id}`).fetch(request)
+  async fetch(request: Request, env: PreviewHubEnv): Promise<Response> {
+    if (!env.PREVIEW_HUB_SECRET) return route(request, env, false)
+    const result = await authorize(request, env.PREVIEW_HUB_SECRET)
+    return result instanceof Response ? result : route(result.request, env, result.cors)
   },
+}
+
+/**
+ * The entry point for service bindings once the hub also has a public URL: point the binding at
+ * it (`"entrypoint": "PreviewHubBinding"` in the storefront's `services`) and its requests need no
+ * signature. Only Workers bound to this one can reach it, never the internet.
+ */
+export class PreviewHubBinding extends WorkerEntrypoint<PreviewHubEnv> {
+  fetch(request: Request): Promise<Response> {
+    return route(request, this.env, false)
+  }
+}
+
+async function route(authorized: Request, env: PreviewHubEnv, cors: boolean): Promise<Response> {
+  const perspective = authorized.headers.get(PERSPECTIVE_HEADER) ?? 'drafts'
+  if (!/^[\w.,-]{1,256}$/.test(perspective) || ['raw', 'published'].includes(perspective)) {
+    return new Response('Invalid perspective', {status: 400})
+  }
+  // One instance per deployed version: an instance with open upstream streams is not
+  // restarted on deploy and would keep running the old code. The old instance shuts down
+  // once it has had no tabs and no reads for IDLE_MS.
+  const response = await env.PREVIEW_HUB.getByName(
+    `${perspective}|${env.CF_VERSION_METADATA.id}`,
+  ).fetch(authorized)
+  if (!cors || response.status === 101) return response
+  // A browser token is the credential, not a cookie, so any origin may read the answer.
+  const headers = new Headers(response.headers)
+  headers.set('access-control-allow-origin', '*')
+  return new Response(response.body, {status: response.status, headers})
+}
+
+/** Browser tokens open only these: a socket for invalidations or live edits, and the long poll. */
+const TOKEN_PATHS = new Set(['/socket', '/events'])
+
+/**
+ * Checks a request to a hub with a public URL. A server request is signed over its method, path,
+ * perspective, live-edit flag and body; a browser request carries a token naming its
+ * perspective. Either way the perspective and live-edit headers the hub sees are the signed
+ * ones: a browser can't choose them.
+ */
+async function authorize(
+  request: Request,
+  secret: string,
+): Promise<Response | {request: Request; cors: boolean}> {
+  const url = new URL(request.url)
+  const token = url.searchParams.get('token')
+  if (token !== null) {
+    const claims = TOKEN_PATHS.has(url.pathname) && (await verifyHubToken(secret, token))
+    if (!claims) {
+      return new Response('Invalid or expired token', {
+        status: 401,
+        headers: {'access-control-allow-origin': '*'},
+      })
+    }
+    url.searchParams.delete('token')
+    const headers = new Headers(request.headers)
+    headers.delete(HUB_AUTH_HEADER)
+    headers.set(PERSPECTIVE_HEADER, claims.perspective)
+    if (claims.liveEdit) headers.set(LIVE_EDIT_HEADER, '1')
+    else headers.delete(LIVE_EDIT_HEADER)
+    return {request: new Request(url, {method: 'GET', headers, signal: request.signal}), cors: true}
+  }
+
+  const body = request.method === 'GET' || request.method === 'HEAD' ? '' : await request.text()
+  const ok = await verifyHubRequest(secret, request.headers.get(HUB_AUTH_HEADER), {
+    method: request.method,
+    path: `${url.pathname}${url.search}`,
+    perspective: request.headers.get(PERSPECTIVE_HEADER) ?? 'drafts',
+    liveEdit: request.headers.get(LIVE_EDIT_HEADER) === '1',
+    bodyHash: await sha256(body),
+  })
+  if (!ok) return new Response('Unauthorized', {status: 401})
+  return {
+    request: new Request(url, {
+      method: request.method,
+      headers: request.headers,
+      body: body || undefined,
+      signal: request.signal,
+    }),
+    cors: false,
+  }
 }

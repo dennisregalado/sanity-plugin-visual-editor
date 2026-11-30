@@ -1,5 +1,5 @@
 import {DurableObject} from 'cloudflare:workers'
-import {LISTEN_QUERY, Mirror, baseId} from './mirror'
+import {Mirror, baseId, parseTypeList} from './mirror'
 import {parseSse, type SseEvent} from './sse'
 
 /**
@@ -41,6 +41,12 @@ interface Entry {
   /** Base IDs of every `_id`/`_ref` in the result and every string in the params. */
   docs: string[]
   local: LocalState
+  /**
+   * Consecutive verifications where the local result differed from Sanity's (or evaluation
+   * failed), and when a new Sanity result may be checked again (see {@link RETRY_BASE_MS}).
+   */
+  mismatches: number
+  retryAt: number
   usedAt: number
 }
 
@@ -64,11 +70,12 @@ export interface PreviewInvalidation {
   /** Which path found the change: local evaluation, the delayed re-evaluation or a refetch. */
   source: 'local' | 'rest' | 'sweep'
   /**
-   * The changed results, by key, so a tab can show them without asking again. Only on WebSocket
-   * messages (the log keeps keys alone), and only for results under {@link MAX_PUSH_BYTES}.
+   * The changed results, by key, so a tab can show them without asking again. Only for results
+   * under {@link MAX_PUSH_BYTES}. Events a tab catches up on (a long poll, or a reconnecting
+   * WebSocket) carry each key's current result, on the last event that names the key.
    */
   results?: Record<string, unknown>
-  /** The storefront remote queries that read each changed key (WebSocket messages only). */
+  /** The storefront remote queries that read each changed key. */
   labels?: Record<string, string[]>
 }
 
@@ -83,6 +90,15 @@ const IDLE_MS = 30 * 60_000
 const OVERLAY_TTL_MS = 5_000
 /** Verification waits for reads to pause this long, so it never competes with a page load. */
 const VERIFY_DELAY_MS = 750
+/**
+ * A query whose local result once differed from Sanity's is checked again when it is read or a
+ * refetch changes its result, this long after the first miss, doubling with each further miss up
+ * to {@link RETRY_MAX_MS}. A one-off miss (the mirror a mutation behind Sanity, a draft created or
+ * discarded mid-check) would otherwise keep a query on the slower refetch path until the upstream
+ * reconnects; a real difference costs a check now and then.
+ */
+const RETRY_BASE_MS = 5_000
+const RETRY_MAX_MS = 5 * 60_000
 const IDLE_CHECK_MS = 60_000
 /** Events kept in memory for tabs whose next poll comes after a burst of changes. */
 const LOG_SIZE = 200
@@ -102,13 +118,23 @@ const MAX_LABEL_LENGTH = 2_000
 /** An unsaved document larger than this is ignored; the saved draft still reaches the hub. */
 const MAX_OVERLAY_BYTES = 1_000_000
 
-/** Required Cloudflare Worker bindings for the preview hub worker. */
+/** Cloudflare Worker bindings and vars for the preview hub worker. */
 export interface PreviewHubEnv {
   CF_VERSION_METADATA: {id: string}
   SANITY_PROJECT_ID: string
   SANITY_DATASET: string
   SANITY_API_VERSION: string
   SANITY_API_READ_TOKEN: string
+  /**
+   * Comma-separated document types the mirror does not bulk-load; one is fetched only when a held
+   * result references it. Default `product,productVariant`; set to `""` to bulk-load every type.
+   */
+  PREVIEW_HUB_ON_DEMAND_TYPES?: string
+  /**
+   * Comma-separated document types left out of the `/listen` stream (and so also on-demand).
+   * Default `productVariant`; set to `""` to listen to every type.
+   */
+  PREVIEW_HUB_LISTEN_EXCLUDED_TYPES?: string
   PREVIEW_HUB: {
     getByName(name: string): {fetch(request: Request): Promise<Response>}
   }
@@ -119,7 +145,10 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #byTag = new Map<string, Set<string>>()
   #inflight = new Map<string, Promise<unknown>>()
   #recentEvents: {at: number; tags: string[]}[] = []
-  #mirror = new Mirror((query, params) => this.#fetchRaw(query, params))
+  #mirror = new Mirror((query, params) => this.#fetchRaw(query, params), {
+    onDemandTypes: parseTypeList(this.env.PREVIEW_HUB_ON_DEMAND_TYPES),
+    listenExcludedTypes: parseTypeList(this.env.PREVIEW_HUB_LISTEN_EXCLUDED_TYPES),
+  })
   #lastMutationAt = 0
   #lastVerifyNote = ''
   /** Upstream stream health, for diagnostics. */
@@ -180,6 +209,12 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     const entry = this.#entries.get(key)
     if (entry) {
       entry.usedAt = Date.now()
+      // A page opening is a good time to give a distrusted query another chance (after the
+      // page load, as verification waits for reads to pause).
+      if (entry.local === 'off' && entry.usedAt >= entry.retryAt) {
+        this.#verifyPending.add(key)
+        this.#scheduleVerify()
+      }
       return entry.result as T
     }
 
@@ -249,6 +284,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
             key: k,
             local: e.local,
             query: e.query.length,
+            mismatches: e.mismatches,
           })),
         })
       }
@@ -315,7 +351,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     })
     if (!edits) {
       const missed = this.#since(new URL(request.url).searchParams.get('after'))
-      server.send(JSON.stringify(missed ?? {cursor: `${this.#epoch}:${this.#seq}`, events: []}))
+      const message = missed ? this.#withPayloads(missed) : null
+      server.send(JSON.stringify(message ?? {cursor: `${this.#epoch}:${this.#seq}`, events: []}))
     }
     return new Response(null, {status: 101, webSocket: client} as ResponseInit)
   }
@@ -360,7 +397,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       const deadline = Date.now() + POLL_TIMEOUT_MS
       while (!request.signal?.aborted) {
         const message = this.#since(after)
-        if (message) return json(message)
+        if (message) return json(this.#withPayloads(message))
         const left = deadline - Date.now()
         if (left <= 0) break
         await new Promise<void>((resolve) => {
@@ -417,6 +454,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       tags: syncTags ?? previous?.tags ?? [],
       docs: documentIds(result, params),
       local: previous?.local ?? 'unknown',
+      mismatches: previous?.mismatches ?? 0,
+      retryAt: previous?.retryAt ?? 0,
       usedAt: Date.now(),
     }
     this.#entries.set(key, entry)
@@ -426,7 +465,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       keys.add(key)
     }
     this.#evict()
-    return previous?.hash !== entry.hash
+    const changed = previous?.hash !== entry.hash
+    // Only Sanity results reach an `off` entry here (local re-evaluation skips them).
+    if (changed && entry.local === 'off' && Date.now() >= entry.retryAt) {
+      this.#verifyPending.add(key)
+      this.#scheduleVerify()
+    }
+    return changed
   }
 
   #unindex(key: string, tags: string[]) {
@@ -485,8 +530,18 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     try {
       const local = await this.#evaluateLocal(entry)
       const matches = (await hashJson(local)) === entry.hash
-      entry.local = matches ? 'ok' : 'off'
-      if (!matches) {
+      // A refetch stored a newer result while this one evaluated: judge that one instead.
+      if (this.#entries.get(key) !== entry) {
+        this.#verifyPending.add(key)
+        this.#scheduleVerify()
+        return
+      }
+      if (matches) {
+        entry.local = 'ok'
+        entry.mismatches = 0
+        entry.retryAt = 0
+      } else {
+        markOff(entry)
         this.#lastVerifyNote = `${key} ${firstDifference(entry.result, local)}`.slice(0, 300)
         console.log(
           '[preview-hub] local result differs; refetch only',
@@ -495,7 +550,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         )
       }
     } catch (error) {
-      entry.local = 'off'
+      markOff(entry)
       this.#lastVerifyNote = `${key} error ${String(error)}`.slice(0, 300)
       console.log('[preview-hub] local evaluation unsupported; refetch only', key, String(error))
     }
@@ -560,7 +615,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       const result = await this.#evaluateLocal(entry)
       return await this.#store(key, entry.query, entry.params, result)
     } catch (error) {
-      entry.local = 'off'
+      markOff(entry)
       console.warn('[preview-hub] local evaluation failed', key, error)
       return false
     }
@@ -674,7 +729,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       signal,
       () => {
         const url = this.#sanityUrl('listen')
-        url.searchParams.set('query', LISTEN_QUERY)
+        url.searchParams.set('query', this.#mirror.listenQuery)
         url.searchParams.set('includeResult', 'true')
         url.searchParams.set('visibility', 'transaction')
         url.searchParams.set('includeAllVersions', 'true')
@@ -785,6 +840,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#mirror.clear()
     for (const [key, entry] of this.#entries) {
       entry.local = 'unknown'
+      entry.mismatches = 0
+      entry.retryAt = 0
       this.#verifyPending.add(key)
     }
     this.#scheduleVerify()
@@ -879,19 +936,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       for (const wake of [...this.#waiters]) wake()
       return
     }
-    const results: Record<string, unknown> = {}
-    const labels: Record<string, string[]> = {}
-    for (const key of changed) {
-      const names = this.#labels.get(key)
-      if (names?.size) labels[key] = [...names]
-      const entry = this.#entries.get(key)
-      if (!entry) continue
-      const json = JSON.stringify(entry.result ?? null)
-      if (json.length <= MAX_PUSH_BYTES) results[key] = entry.result ?? null
-    }
     const message = JSON.stringify({
       cursor: `${this.#epoch}:${seq}`,
-      events: [{...chunk, results, labels}],
+      events: [{...chunk, ...this.#payload(changed)}],
     })
     for (const socket of this.#sockets) {
       try {
@@ -901,6 +948,38 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       }
     }
     for (const wake of [...this.#waiters]) wake()
+  }
+
+  /** The current results (under {@link MAX_PUSH_BYTES}) and labels of changed keys. */
+  #payload(keys: string[]): Required<Pick<PreviewInvalidation, 'results' | 'labels'>> {
+    const results: Record<string, unknown> = {}
+    const labels: Record<string, string[]> = {}
+    for (const key of keys) {
+      const names = this.#labels.get(key)
+      if (names?.size) labels[key] = [...names]
+      const entry = this.#entries.get(key)
+      if (!entry) continue
+      const json = JSON.stringify(entry.result ?? null)
+      if (json.length <= MAX_PUSH_BYTES) results[key] = entry.result ?? null
+    }
+    return {results, labels}
+  }
+
+  /**
+   * Logged events (keys alone) with payloads, for a tab catching up. Each key's current result
+   * and labels go on the last event that names it: a tab applies events in order, and a later
+   * event supersedes an earlier one. The log's events are not modified.
+   */
+  #withPayloads(message: EventsMessage): EventsMessage {
+    const seen = new Set<string>()
+    const events: PreviewInvalidation[] = []
+    for (let i = message.events.length - 1; i >= 0; i--) {
+      const event = message.events[i]
+      const keys = event.keys.filter((key) => !seen.has(key))
+      for (const key of keys) seen.add(key)
+      events.unshift({...event, ...this.#payload(keys)})
+    }
+    return {...message, events}
   }
 
   #touch() {
@@ -921,6 +1000,16 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#labels.clear()
     this.#mirror.clear()
   }
+}
+
+/**
+ * Stop trusting a query's local evaluation (it differed from Sanity's result, or failed), and
+ * back off before checking it again: {@link RETRY_BASE_MS}, doubling per miss.
+ */
+function markOff(entry: Entry) {
+  entry.local = 'off'
+  entry.mismatches++
+  entry.retryAt = Date.now() + Math.min(RETRY_BASE_MS * 2 ** (entry.mismatches - 1), RETRY_MAX_MS)
 }
 
 /**

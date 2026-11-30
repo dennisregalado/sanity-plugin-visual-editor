@@ -350,7 +350,6 @@ The same `visualEditor({...})` as above, with `previewMode.enable` set to your `
 ```ts
 import {getCloudflareContext} from '@opennextjs/cloudflare'
 import {createNextVisualEditor} from 'sanity-plugin-visual-editor/next'
-import {kvStore} from 'sanity-plugin-visual-editor/server'
 
 const env = () => getCloudflareContext().env
 
@@ -358,7 +357,7 @@ export const visualEditor = createNextVisualEditor({
   client: client.withConfig({token}),
   brand: {title: 'My Store'},
   pageDocuments: MAIN_DOCUMENTS, // the Studio's `resolve.mainDocuments`
-  links: {store: () => kvStore(env().PREVIEW_LINKS)},
+  links: true, // kept by the hub (its PREVIEW_LINKS KV namespace)
   secret: () => process.env.VISUAL_EDITOR_SECRET ?? '', // any long random string
   hub: () => env().PREVIEW_HUB,
 })
@@ -449,19 +448,46 @@ Deploy the hub Worker from step 6 of the SvelteKit guide (`export {PreviewHub, d
 
 For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.jsonc'})` in `next.config.ts` with a config holding the same service binding, and run the hub with `wrangler dev` alongside. `next dev` can't upgrade WebSockets, so tabs long-poll (`/api/preview/events`) and the Studio sends edits as POSTs. Both fall back automatically.
 
+### On Vercel or Netlify
+
+The same setup without OpenNext, with three differences:
+
+- **Step 2:** the hub is remote. Give the hub Worker a public URL and a `PREVIEW_HUB_SECRET`
+  ([Sites not on Cloudflare](#sites-not-on-cloudflare-oxygen-vercel-netlify-node)), then:
+
+  ```ts
+  import {remotePreviewHub} from 'sanity-plugin-visual-editor/server'
+
+  const hub = remotePreviewHub({
+    url: process.env.PREVIEW_HUB_URL!,
+    secret: process.env.PREVIEW_HUB_SECRET!,
+  })
+
+  export const visualEditor = createNextVisualEditor({
+    // …as above
+    hub: () => hub,
+  })
+  ```
+
+- **Step 6:** skip it. With a remote hub, `live()` marks the ticket `direct`, and the tab asks
+  `/api/preview/socket` for the hub's URLs and opens its socket on the hub itself, so no Worker
+  entry is needed and no function holds the connection. The Studio's live edits do the same.
+- **Step 7:** the site has no binding. Set `PREVIEW_HUB_URL`, `PREVIEW_HUB_SECRET` and
+  `VISUAL_EDITOR_SECRET` as environment variables instead.
+
 ## Subpath Exports
 
-| Subpath                                                             | Purpose                                                                                                                                                     |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                          |
-| `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                               |
-| `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                              |
-| `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewHubClient`, `remotePreviewHub`, `hubLinkStore`, `renderPreviewLinkErrorHtml` |
-| `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                            |
-| `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                             |
-| `sanity-plugin-visual-editor/cloudflare`                            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                                                               |
-| `sanity-plugin-visual-editor/react-router` & `/react-router/client` | React Router / Hydrogen adapter (`createReactRouterVisualEditor`, `<VisualEditor>`)                                                                         |
-| `sanity-plugin-visual-editor/next` & `/next/client`                 | Next.js App Router adapter                                                                                                                                  |
+| Subpath                                                             | Purpose                                                                                                                                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                                                 |
+| `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                                                      |
+| `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                                                     |
+| `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewRoutes`, `createPreviewHubClient`, `remotePreviewHub`, `hubLinkStore`, `renderPreviewLinkErrorHtml` |
+| `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                                                   |
+| `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                                                    |
+| `sanity-plugin-visual-editor/cloudflare`                            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                                                                                      |
+| `sanity-plugin-visual-editor/react-router` & `/react-router/client` | React Router / Hydrogen adapter (`createReactRouterVisualEditor`, `<VisualEditor>`)                                                                                                |
+| `sanity-plugin-visual-editor/next` & `/next/client`                 | Next.js App Router adapter                                                                                                                                                         |
 
 ## Verification
 

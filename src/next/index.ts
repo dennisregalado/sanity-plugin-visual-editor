@@ -38,6 +38,7 @@ import {
   type PreviewContext,
   type PreviewHub,
   type PreviewHubFetcher,
+  withHubLinks,
 } from '../server'
 import {LINK_SESSION_COOKIE} from '../server/link-session'
 
@@ -175,13 +176,19 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
 export type NextPreviewBar = ReturnType<typeof createNextPreviewBar>
 
 /** What a draft-mode page hands its tab to follow the hub: see `PreviewBarHost`'s `live`. */
-export type LiveTicket = {ticket: string}
+export type LiveTicket = {
+  ticket: string
+  /** The hub is remote (`remotePreviewHub`): the tab asks for direct hub URLs first. */
+  direct?: boolean
+}
 
 export type NextVisualEditorOptions = PreviewBarOptions & {
   /** A server Sanity client with a read token (e.g. `client.withConfig({token})`). */
   client: PreviewClient & Parameters<typeof validatePreviewUrl>[0]
   /**
-   * The realtime preview hub's service binding, e.g. `() => getCloudflareContext().env.PREVIEW_HUB`.
+   * The realtime preview hub: its service binding on Cloudflare, e.g.
+   * `() => getCloudflareContext().env.PREVIEW_HUB`, or `() => remotePreviewHub({url, secret})` on
+   * Vercel, Netlify or Node (no Worker entry needed: tabs connect to the hub directly).
    * Without it (or when it returns `undefined`), there is no live preview: `live()` and `hub()`
    * return `null` and the site reads Sanity directly.
    */
@@ -201,7 +208,10 @@ export type NextVisualEditorOptions = PreviewBarOptions & {
  */
 export function createNextVisualEditor(options: NextVisualEditorOptions) {
   const {client, hub: hubBinding, secret, routesPath, ...barOptions} = options
-  const bar = createNextPreviewBar({bar: createPreviewBar(barOptions), client})
+  const bar = createNextPreviewBar({
+    bar: createPreviewBar({...barOptions, links: withHubLinks(barOptions.links, hubBinding)}),
+    client,
+  })
   const getService = () => hubBinding?.()
   const {hubFor} = createPreviewHubClient(getService)
   const getSecret = () => (typeof secret === 'function' ? secret() : secret) ?? ''
@@ -241,7 +251,9 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
      */
     async live(): Promise<LiveTicket | null> {
       const name = await requestHub()
-      return name ? {ticket: await createLiveTicket(getSecret(), name)} : null
+      if (!name) return null
+      const ticket = await createLiveTicket(getSecret(), name)
+      return getService()?.connect ? {ticket, direct: true} : {ticket}
     },
 
     /**

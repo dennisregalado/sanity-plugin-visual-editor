@@ -35,16 +35,13 @@ import {
   verifyPreviewSession,
 } from './link-session'
 import {
-  createLiveEditToken,
   createPreviewHubClient,
-  LIVE_EDIT_COOKIE,
-  LIVE_EDIT_PATH,
-  LIVE_EDIT_TTL_S,
+  previewHubName,
   type PreviewHub,
   type PreviewHubFetcher,
-  verifyLiveEditToken,
   withHubLinks,
 } from './preview-hub'
+import {createPreviewRoutes} from './preview-routes'
 
 /** A preview session lasts this long; the Studio starts a new one each time it opens the site. */
 export const PREVIEW_SESSION_TTL_S = 12 * 60 * 60
@@ -76,17 +73,12 @@ export type VisualEditorHandlerOptions = PreviewBarOptions & {
   previewCookie?: string
   /** Default `__sanity_preview_link`. */
   linkSessionCookie?: string
-  /** Hub and live-edit routes; the defaults match the browser and Studio plugin. */
-  routes?: {
-    /** Default `/api/preview/socket`. */
-    socket?: string
-    /** Default `/api/preview/events`. */
-    events?: string
-    /** Default `/api/preview/live-edit` (also `/session` and `/socket` under it). */
-    liveEdit?: string
-    /** Debug hub prefix (`/stats`, `/bench`). Default `/api/preview/hub`. */
-    debug?: string
-  }
+  /**
+   * Base path of the hub and live-edit routes (`createPreviewRoutes`): `socket`, `events`,
+   * `live-edit`, `live-edit/session`, `live-edit/socket`, `hub/{stats,bench}`. Default
+   * `/api/preview`, which the browser and the Studio plugin expect.
+   */
+  routesPath?: string
   /** Largest unsaved Studio document accepted, in bytes. Default 1 MB. */
   maxLiveEditBytes?: number
   /** Custom expired/unavailable `/p/<code>` page. Default `renderPreviewLinkErrorHtml`. */
@@ -184,8 +176,8 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
     previewSessionTtlSeconds = PREVIEW_SESSION_TTL_S,
     previewCookie = PREVIEW_SESSION_COOKIE,
     linkSessionCookie = LINK_SESSION_COOKIE,
-    routes = {},
-    maxLiveEditBytes = 1_000_000,
+    routesPath,
+    maxLiveEditBytes,
     renderLinkError,
     ...barOptions
   } = options
@@ -197,12 +189,6 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
   const modeBase = trim(previewModePath)
   const barBase = trim(bar.options.basePath)
   const linkBase = trim(bar.options.linkRoute)
-  const socketPath = trim(routes.socket ?? '/api/preview/socket')
-  const eventsPath = trim(routes.events ?? '/api/preview/events')
-  const liveEditPath = trim(routes.liveEdit ?? LIVE_EDIT_PATH)
-  const liveEditSocketPath = `${liveEditPath}/socket`
-  const liveEditSessionPath = `${liveEditPath}/session`
-  const debugPath = trim(routes.debug ?? '/api/preview/hub')
 
   const published = () => client.withConfig({perspective: 'published', useCdn: true})
 
@@ -234,6 +220,22 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
       props: {enabled, basePath: barBase, direct},
     }
   }
+
+  // The hub and live-edit routes. A tab proves preview with this handler's own cookies (no live
+  // ticket needed), so the routes ask `preview()` for its hub.
+  const routes = hub
+    ? createPreviewRoutes({
+        secret,
+        hub,
+        client,
+        basePath: routesPath,
+        maxBytes: maxLiveEditBytes,
+        fallbackHub: async (request) => {
+          const state = await preview(request)
+          return state.enabled ? previewHubName(state.perspective) : null
+        },
+      })
+    : null
 
   function context(request: Request, state: VisualEditorPreview): PreviewContext {
     return {
@@ -307,112 +309,6 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
     })
   }
 
-  async function hubRoutes(
-    request: Request,
-    url: URL,
-    state: () => Promise<VisualEditorPreview>,
-  ): Promise<Response | null> {
-    const {pathname} = url
-    const method = request.method
-    const liveEditSession = async () =>
-      verifyLiveEditToken(secret, readCookies(request).get(LIVE_EDIT_COOKIE))
-
-    if (pathname === socketPath || pathname === liveEditSocketPath) {
-      // A plain GET asks how to connect: a remote hub answers with URLs the browser opens on
-      // the hub itself; a service binding answers 426, and the browser upgrades here.
-      const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-      if (!upgrade && method !== 'GET') return text('Expected a WebSocket', 426)
-      const edits = pathname === liveEditSocketPath
-      let target: PreviewHub | null
-      if (edits) {
-        if (!(await liveEditSession())) return text('No live-edit session', 401)
-        target = hubFor('drafts')
-        if (!target) return text('No preview hub', 503)
-      } else {
-        const current = await state()
-        if (!current.enabled) return text('Preview mode only', 403)
-        target = current.hub
-        if (!target) return new Response(null, {status: 204, headers: PRIVATE})
-      }
-      if (!upgrade) {
-        const connect = await target.connect({liveEdit: edits})
-        if (!connect) return text('Expected a WebSocket', 426)
-        return Response.json(connect, {headers: PRIVATE})
-      }
-      return edits ? target.editSocket() : target.socket(url.search)
-    }
-
-    if (pathname === eventsPath && method === 'GET') {
-      const current = await state()
-      if (!current.enabled) return text('Preview mode only', 403)
-      if (!current.hub) return new Response(null, {status: 204, headers: PRIVATE})
-      const upstream = await current.hub.events(url.search, request.signal)
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: {...PRIVATE, 'content-type': 'application/json'},
-      })
-    }
-
-    if (pathname === liveEditSessionPath && method === 'POST') {
-      const {isValid} = await validatePreviewUrl(client, request.url)
-      if (!isValid) return text('Invalid preview secret', 401)
-      const headers = new Headers(PRIVATE)
-      headers.append(
-        'set-cookie',
-        cookie(request, LIVE_EDIT_COOKIE, await createLiveEditToken(secret), {
-          path: liveEditPath,
-          maxAge: LIVE_EDIT_TTL_S,
-          sameSite: 'Strict',
-        }),
-      )
-      return new Response(null, {status: 204, headers})
-    }
-
-    if (pathname === liveEditPath && method === 'POST') {
-      if (!(await liveEditSession())) return text('No live-edit session', 401)
-      const body = await request.text()
-      if (body.length > maxLiveEditBytes) return text('Document too large', 413)
-      let parsed: {document?: {_id?: unknown; _type?: unknown}; seq?: unknown}
-      try {
-        parsed = JSON.parse(body) as typeof parsed
-      } catch {
-        return text('Invalid JSON', 400)
-      }
-      const {document, seq} = parsed
-      if (
-        !document ||
-        typeof document._id !== 'string' ||
-        !document._id.startsWith('drafts.') ||
-        typeof seq !== 'number'
-      ) {
-        return text('Expected { document: draft, seq }', 400)
-      }
-      const target = hubFor('drafts')
-      if (!target) return Response.json({applied: false}, {status: 503, headers: PRIVATE})
-      const applied = await target.overlay(document as {_id: string; _type?: string}, seq)
-      return Response.json({applied}, {status: 202, headers: PRIVATE})
-    }
-
-    if (pathname.startsWith(`${debugPath}/`) && method === 'GET') {
-      const sub = pathname.slice(debugPath.length + 1)
-      if (sub !== 'stats' && sub !== 'bench') return text('Not found', 404)
-      const current = await state()
-      if (!current.enabled) return text('Preview mode only', 403)
-      if (!current.hub) {
-        return Response.json(
-          {hub: null, perspective: serializePerspective(current.perspective)},
-          {headers: PRIVATE},
-        )
-      }
-      const upstream = await current.hub.debug(`/${sub}${url.search}`)
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: {...PRIVATE, 'content-type': 'application/json'},
-      })
-    }
-    return null
-  }
-
   /**
    * Answers the Visual Editor's routes, or `null` for any other request (hand it to the
    * framework). Routes: `<previewModePath>/{enable,disable}`, `/p/<code>`,
@@ -451,7 +347,7 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
       if (method === 'GET' && action === 'document') return bar.pageDocument(await ctx())
     }
 
-    return hub ? hubRoutes(request, url, state) : null
+    return routes ? routes.handle(request) : null
   }
 
   /** The bar page's data (`<basePath>`), or `null` outside preview: answer 404. */

@@ -55,6 +55,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
 
   // The ticket changes hourly (and with the perspective); the socket only moves with its hub.
   const hub = ticketHub(live?.ticket)
+  const direct = live?.direct === true
   const ticket = useRef(live?.ticket)
   ticket.current = live?.ticket
 
@@ -67,6 +68,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       if (cancelled) return
       stop = subscribePreviewEvents(refresh, {
         params,
+        direct,
         onStatus: (status) => host.setLiveStatus(status),
       })
     })
@@ -74,7 +76,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       cancelled = true
       stop?.()
     }
-  }, [host, hub, refresh])
+  }, [host, hub, direct, refresh])
 
   useEffect(() => {
     const frame = isPreviewBarFrame()

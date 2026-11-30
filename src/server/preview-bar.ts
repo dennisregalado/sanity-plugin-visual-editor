@@ -52,14 +52,21 @@ export type PreviewBarOptions = {
   pageDocuments?: PageDocumentRule[]
   /** Link search; `false` or omitted hides the search button. */
   search?: SearchConfig | false
-  /** Short expiring links; `false` or omitted keeps Presentation's own shared link. */
+  /**
+   * Short expiring links; `false` or omitted keeps Presentation's own shared link. `true` (or an
+   * object without `store`) keeps them with the realtime preview hub: the adapters fill in
+   * `hubLinkStore()` from their `hub` option.
+   */
   links?:
+    | true
     | {
-        /** A store, or a function returning one per request (for runtime bindings such as KV). */
-        store: PreviewLinkStore | (() => PreviewLinkStore)
+        /**
+         * Where links live. Default: the hub (`hubLinkStore()`). A function is called per request.
+         */
+        store?: PreviewLinkStore | (() => PreviewLinkStore)
         /** Route prefix the links open at. Default `/p/`. */
         route?: string
-        /** Link lifetime in seconds: a whole number, at least 60 (Workers KV's minimum). Default 2 days. */
+        /** Link lifetime in seconds: a whole number, at least 60 (the hub's KV minimum). Default 2 days. */
         ttlSeconds?: number
       }
     | false
@@ -169,12 +176,17 @@ export function createPreviewBar(options: PreviewBarOptions) {
   const studioPath = options.studioPath ?? '/studio'
   const basePath = options.basePath ?? PREVIEW_BAR_ROUTE
   const search = options.search || null
-  const links = options.links || null
+  const links = options.links === true ? {} : options.links || null
   const linkRoute = links ? (links.route ?? PREVIEW_LINK_ROUTE) : PREVIEW_LINK_ROUTE
   const ttlSeconds = links ? assertLinkTtl(links.ttlSeconds ?? PREVIEW_LINK_TTL_SECONDS) : 0
 
   function store() {
     if (!links) throw new Error('sanity-visual-editor: short links are not configured')
+    if (!links.store) {
+      throw new Error(
+        'sanity-visual-editor: short links need a store: give the adapter a `hub`, or pass `links.store`',
+      )
+    }
     return typeof links.store === 'function' ? links.store() : links.store
   }
 

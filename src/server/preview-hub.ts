@@ -16,6 +16,14 @@ import {
   signHubRequest,
 } from '../core/hub-auth'
 
+import {
+  PREVIEW_LINK_KEY_PREFIX,
+  type PreviewLinkStore,
+  type PreviewLinkValue,
+} from '../core/preview-links'
+
+import type {PreviewBarOptions} from './preview-bar'
+
 const HUB_ORIGIN = 'https://preview-hub.internal'
 
 /** Minimal Cloudflare Worker `Fetcher` shape (no `@cloudflare/workers-types` required). */
@@ -199,6 +207,55 @@ export function createPreviewHubClient(getService: () => PreviewHubFetcher | und
   }
 
   return {hubFor, previewHub}
+}
+
+/**
+ * A short-link store kept by the hub worker (its `PREVIEW_LINKS` KV namespace), for sites with
+ * no KV of their own. Takes the same getter as `createPreviewHubClient`: a service binding or
+ * `remotePreviewHub()`.
+ *
+ * ```ts
+ * links: {store: hubLinkStore(() => remotePreviewHub({url, secret}))}
+ * ```
+ */
+export function hubLinkStore(getService: () => PreviewHubFetcher | undefined): PreviewLinkStore {
+  function url(key: string) {
+    if (!key.startsWith(PREVIEW_LINK_KEY_PREFIX)) throw new Error(`Invalid link key: ${key}`)
+    const service = getService()
+    if (!service) throw new Error('sanity-visual-editor: no preview hub for short links')
+    return {service, href: `${HUB_ORIGIN}/links/${key.slice(PREVIEW_LINK_KEY_PREFIX.length)}`}
+  }
+  return {
+    async get(key) {
+      const {service, href} = url(key)
+      const response = await service.fetch(href)
+      if (response.status === 404) return null
+      if (!response.ok) throw new Error(`Preview hub links: HTTP ${response.status}`)
+      return response.json()
+    },
+    async put(key: string, value: PreviewLinkValue, ttlSeconds: number) {
+      const {service, href} = url(key)
+      const response = await service.fetch(href, {
+        method: 'PUT',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({value, ttlSeconds}),
+      })
+      if (!response.ok) throw new Error(`Preview hub links: HTTP ${response.status}`)
+    },
+  }
+}
+
+/**
+ * `links` with the hub filled in as the store where none is given: what the adapters do with
+ * `links: true`.
+ */
+export function withHubLinks(
+  links: PreviewBarOptions['links'],
+  hub: (() => PreviewHubFetcher | undefined) | undefined,
+): PreviewBarOptions['links'] {
+  if (!links || !hub) return links
+  if (links === true) return {store: hubLinkStore(hub)}
+  return links.store ? links : {...links, store: hubLinkStore(hub)}
 }
 
 /** Default cookie that authorises `/api/preview/live-edit`. */

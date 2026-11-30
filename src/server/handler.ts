@@ -43,6 +43,7 @@ import {
   type PreviewHub,
   type PreviewHubFetcher,
   verifyLiveEditToken,
+  withHubLinks,
 } from './preview-hub'
 
 /** A preview session lasts this long; the Studio starts a new one each time it opens the site. */
@@ -189,7 +190,7 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
     ...barOptions
   } = options
   if (!secret) throw new Error('sanity-visual-editor: `secret` is empty')
-  const bar = createPreviewBar(barOptions)
+  const bar = createPreviewBar({...barOptions, links: withHubLinks(barOptions.links, hub)})
   const {hubFor, previewHub} = createPreviewHubClient(hub ?? (() => undefined))
   const direct = Boolean(hub?.()?.connect)
 

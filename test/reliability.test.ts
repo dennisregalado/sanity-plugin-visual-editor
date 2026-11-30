@@ -2,7 +2,7 @@ import {afterEach, describe, expect, test, vi} from 'vitest'
 
 import {matchRoute} from '../src/core/page-documents'
 import {RELEASES_QUERY} from '../src/core/perspective'
-import {assertLinkTtl, kvStore, memoryStore} from '../src/core/preview-links'
+import {assertLinkTtl, memoryStore} from '../src/core/preview-links'
 import {createPerspectiveSwitch} from '../src/bar/PerspectiveMenu'
 import {createRefreshWaiter} from '../src/bar/refresh'
 import {
@@ -239,14 +239,5 @@ describe('link TTL', () => {
     expect(() =>
       createPreviewBar({brand: {title: 'Acme'}, links: {store: memoryStore(), ttlSeconds: 3600}}),
     ).not.toThrow()
-  })
-
-  test('kvStore refuses a TTL KV would reject', async () => {
-    const put = vi.fn(async () => {})
-    const store = kvStore({get: async () => null, put})
-    await expect(
-      store.put('k', {pathname: '/', perspective: 'drafts'} as never, 10),
-    ).rejects.toThrow(/at least 60/)
-    expect(put).not.toHaveBeenCalled()
   })
 })

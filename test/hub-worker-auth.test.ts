@@ -11,16 +11,34 @@ vi.mock('cloudflare:workers', () => ({
 }))
 
 const {default: worker, PreviewHubBinding} = await import('../src/cloudflare/index')
-const {remotePreviewHub, createPreviewHubClient} = await import('../src/server/preview-hub')
+const {remotePreviewHub, createPreviewHubClient, hubLinkStore} =
+  await import('../src/server/preview-hub')
+const {createPreviewLink, generatePreviewLinkCode} = await import('../src/core/preview-links')
 const {createHubToken} = await import('../src/core/hub-auth')
 
 const SECRET = 'hub-secret'
 
-function env(secret?: string) {
+/** A Workers KV stand-in that records each put's TTL. */
+function fakeKv() {
+  const data = new Map<string, {value: string; ttl: number}>()
+  return {
+    data,
+    async get(key: string) {
+      const entry = data.get(key)
+      return entry ? JSON.parse(entry.value) : null
+    },
+    async put(key: string, value: string, options: {expirationTtl: number}) {
+      data.set(key, {value, ttl: options.expirationTtl})
+    },
+  }
+}
+
+function env(secret?: string, kv?: ReturnType<typeof fakeKv>) {
   const seen: {name: string; request: Request}[] = []
   return {
     seen,
     env: {
+      PREVIEW_LINKS: kv,
       CF_VERSION_METADATA: {id: 'v1'},
       SANITY_PROJECT_ID: 'p',
       SANITY_DATASET: 'd',
@@ -126,5 +144,93 @@ describe('hub worker entry point with PREVIEW_HUB_SECRET', () => {
     )
     expect(response.status).toBe(200)
     expect(seen).toHaveLength(1)
+  })
+})
+
+describe('short links on the hub', () => {
+  function remoteStore(e: object, secret = SECRET) {
+    return hubLinkStore(() =>
+      remotePreviewHub({
+        url: 'https://hub.example',
+        secret,
+        fetch: ((input: string, init: RequestInit) =>
+          worker.fetch(new Request(input, init), e as never)) as typeof fetch,
+      }),
+    )
+  }
+
+  test('a remote site stores and reads links through signed requests', async () => {
+    const kv = fakeKv()
+    const {env: e, seen} = env(SECRET, kv)
+    const store = remoteStore(e)
+    const link = createPreviewLink({
+      code: generatePreviewLinkCode(),
+      pathname: '/products/hat',
+      perspective: 'rA,drafts',
+      ttlSeconds: 3600,
+    })
+    await store.put(link.key, link.value, link.ttlSeconds)
+    expect(kv.data.get(link.key)?.ttl).toBe(3600)
+    expect(await store.get(link.key)).toEqual(link.value)
+    expect(await store.get('preview-link:ABCDEFGHJKMN')).toBe(null)
+    // Links never reach a Durable Object.
+    expect(seen).toHaveLength(0)
+  })
+
+  test('a store with the wrong secret is refused', async () => {
+    const {env: e} = env(SECRET, fakeKv())
+    await expect(remoteStore(e, 'wrong').get('preview-link:ABCDEFGHJKMN')).rejects.toThrow(/401/)
+  })
+
+  test('a browser token cannot read or write links', async () => {
+    const kv = fakeKv()
+    const {env: e} = env(SECRET, kv)
+    const {token} = await createHubToken(SECRET, {perspective: 'drafts', liveEdit: false})
+    const response = await worker.fetch(
+      new Request(`https://hub.example/links/ABCDEFGHJKMN?token=${encodeURIComponent(token)}`),
+      e as never,
+    )
+    expect(response.status).toBe(401)
+  })
+
+  test('the binding entry point serves links without a signature', async () => {
+    const kv = fakeKv()
+    const {env: e} = env(SECRET, kv)
+    const binding = new PreviewHubBinding({}, e as never)
+    const store = hubLinkStore(() => ({
+      fetch: (input, init) => binding.fetch(new Request(input, init)),
+    }))
+    const link = createPreviewLink({
+      code: generatePreviewLinkCode(),
+      pathname: '/',
+      perspective: 'drafts',
+    })
+    await store.put(link.key, link.value, link.ttlSeconds)
+    expect(await store.get(link.key)).toEqual(link.value)
+  })
+
+  test('refuses malformed codes, values and lifetimes; 503 without a namespace', async () => {
+    const {env: e} = env(undefined, fakeKv())
+    const put = (path: string, body: unknown) =>
+      worker.fetch(
+        new Request(`https://preview-hub.internal${path}`, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        }),
+        e as never,
+      )
+    const value = {pathname: '/', perspective: 'drafts', createdAt: new Date().toISOString()}
+    expect((await put('/links/bad', {value, ttlSeconds: 3600})).status).toBe(400)
+    expect(
+      (await put('/links/ABCDEFGHJKMN', {value: {pathname: '//evil'}, ttlSeconds: 3600})).status,
+    ).toBe(400)
+    expect((await put('/links/ABCDEFGHJKMN', {value, ttlSeconds: 5})).status).toBe(400)
+    expect((await put('/links/ABCDEFGHJKMN', {value, ttlSeconds: 3600})).status).toBe(204)
+    const {env: none} = env()
+    const response = await worker.fetch(
+      new Request('https://preview-hub.internal/links/ABCDEFGHJKMN'),
+      none as never,
+    )
+    expect(response.status).toBe(503)
   })
 })

@@ -4,7 +4,7 @@
  */
 export * from './preview-bar'
 
-export {kvStore, memoryStore} from '../core/preview-links'
+export {memoryStore} from '../core/preview-links'
 export {
   LINK_SESSION_COOKIE,
   PREVIEW_SESSION_COOKIE,
@@ -21,7 +21,7 @@ export {
   type VisualEditorHandlerOptions,
   type VisualEditorPreview,
 } from './handler'
-export type {KVNamespaceLike, PreviewLinkStore} from '../core/preview-links'
+export type {PreviewLinkStore} from '../core/preview-links'
 export type {SearchConfig, SearchDocumentType, SearchRoute} from '../core/link-search'
 export type {PreviewBarBrand, PreviewBarData} from '../core/data'
 export * from './preview-hub'

@@ -158,20 +158,6 @@ export function assertLinkTtl(ttlSeconds: number): number {
   return ttlSeconds
 }
 
-/** A Cloudflare Workers KV store. KV's minimum TTL is 60 seconds. */
-export function kvStore(namespace: KVNamespaceLike | undefined | null): PreviewLinkStore {
-  return {
-    async get(key) {
-      if (!namespace) throw new Error('sanity-visual-editor: the KV namespace binding is missing')
-      return namespace.get(key, 'json')
-    },
-    async put(key, value, ttlSeconds) {
-      if (!namespace) throw new Error('sanity-visual-editor: the KV namespace binding is missing')
-      await namespace.put(key, JSON.stringify(value), {expirationTtl: assertLinkTtl(ttlSeconds)})
-    },
-  }
-}
-
 /** An in-memory store for tests and local experiments; entries vanish on restart. */
 export function memoryStore(now: () => number = Date.now): PreviewLinkStore {
   const entries = new Map<string, {value: PreviewLinkValue; expiresAt: number}>()

@@ -45,9 +45,8 @@ export function createReactRouterVisualEditor(options: ReactRouterVisualEditorOp
 
 export type ReactRouterVisualEditor = ReturnType<typeof createReactRouterVisualEditor>
 
-export {remotePreviewHub, kvStore, memoryStore} from '../server'
+export {hubLinkStore, memoryStore, remotePreviewHub} from '../server'
 export type {
-  KVNamespaceLike,
   PreviewHubFetcher,
   PreviewLinkStore,
   RemotePreviewHubOptions,

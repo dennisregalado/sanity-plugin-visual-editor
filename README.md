@@ -55,7 +55,7 @@ export default defineConfig({
 import {env} from 'cloudflare:workers'
 import {SANITY_PREVIEW_SECRET} from '$app/env/private'
 import {serverClient} from '$sanity/client.server'
-import {kvStore, type PreviewHubFetcher} from 'sanity-plugin-visual-editor/server'
+import type {PreviewHubFetcher} from 'sanity-plugin-visual-editor/server'
 import {createSvelteKitVisualEditor} from 'sanity-plugin-visual-editor/sveltekit'
 
 export const visualEditor = createSvelteKitVisualEditor({
@@ -65,7 +65,7 @@ export const visualEditor = createSvelteKitVisualEditor({
   studioPath: '/studio',
   pageDocuments: MAIN_DOCUMENTS,
   search: {routes, types},
-  links: {store: () => kvStore(env.PREVIEW_LINKS)},
+  links: true, // kept by the hub (its PREVIEW_LINKS KV namespace)
   hub: () => env.PREVIEW_HUB as PreviewHubFetcher | undefined,
   // Optional: customize expired / unavailable `/p/<code>` HTML screens
   // renderLinkError: ({expired, brand}) => `<html>...</html>`,
@@ -172,6 +172,19 @@ on a remote site to ask first and skip the failed attempt. Where a socket can't 
 long-polls the hub with the same token. A poll through your own function can pass `?timeout=`
 (5–25 s) to answer before the function's time limit.
 
+### Short links
+
+Short links live with the hub, so no site needs a KV binding of its own. Bind a KV namespace to
+the hub worker as `PREVIEW_LINKS` and pass `links: true` (or `links: {ttlSeconds}`) next to
+`hub`; the adapters store links through the same binding or `remotePreviewHub`. Only signed
+requests and service bindings reach the hub's `/links/*` routes, never browser tokens, and the
+site still checks each link's expiry itself. `links.store` still takes a custom store
+(`memoryStore()` for tests, or your own `{get, put}`).
+
+**Upgrading from `kvStore`:** bind the storefront's existing `PREVIEW_LINKS` namespace to the hub
+worker instead and replace `links: {store: () => kvStore(env.PREVIEW_LINKS)}` with `links: true`.
+Keys are unchanged, so links already shared keep working.
+
 ## Hydrogen and React Router
 
 `sanity-plugin-visual-editor/react-router` works for any React Router v7+ app; Hydrogen apps are
@@ -199,6 +212,7 @@ import {
 } from 'sanity-plugin-visual-editor/react-router'
 
 export function createVisualEditor(env: Env) {
+  const hub = remotePreviewHub({url: env.PREVIEW_HUB_URL, secret: env.PREVIEW_HUB_SECRET})
   return createReactRouterVisualEditor({
     secret: env.SANITY_PREVIEW_SECRET, // a long random value; signs the preview cookies
     client: createClient({
@@ -211,13 +225,13 @@ export function createVisualEditor(env: Env) {
     brand: {title: 'My Store'},
     studioPath: 'https://my-store.sanity.studio',
     pageDocuments: MAIN_DOCUMENTS,
-    hub: () => remotePreviewHub({url: env.PREVIEW_HUB_URL, secret: env.PREVIEW_HUB_SECRET}),
+    hub: () => hub,
+    links: true, // kept by the hub
   })
 }
 ```
 
-It's cheap to build: create it per request where `env` is in scope. Short links need a store
-(`links: {store}`); Oxygen has no KV, so leave `links` out until hub-backed link storage lands.
+It's cheap to build: create it per request where `env` is in scope.
 
 ### 3. Server entry (`server.ts`)
 
@@ -311,17 +325,17 @@ createContentSecurityPolicy({
 
 ## Subpath Exports
 
-| Subpath                                                             | Purpose                                                                                                                                                |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                     |
-| `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                          |
-| `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                         |
-| `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewHubClient`, `remotePreviewHub`, `kvStore`, `renderPreviewLinkErrorHtml` |
-| `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                       |
-| `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                        |
-| `sanity-plugin-visual-editor/cloudflare`                            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                                                          |
-| `sanity-plugin-visual-editor/react-router` & `/react-router/client` | React Router / Hydrogen adapter (`createReactRouterVisualEditor`, `<VisualEditor>`)                                                                    |
-| `sanity-plugin-visual-editor/next` & `/next/client`                 | Next.js App Router adapter                                                                                                                             |
+| Subpath                                                             | Purpose                                                                                                                                                     |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                          |
+| `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                               |
+| `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                              |
+| `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewHubClient`, `remotePreviewHub`, `hubLinkStore`, `renderPreviewLinkErrorHtml` |
+| `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                            |
+| `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                             |
+| `sanity-plugin-visual-editor/cloudflare`                            | Cloudflare Durable Object `PreviewHub`, Worker fetch handler, `PreviewHubBinding` entry point                                                               |
+| `sanity-plugin-visual-editor/react-router` & `/react-router/client` | React Router / Hydrogen adapter (`createReactRouterVisualEditor`, `<VisualEditor>`)                                                                         |
+| `sanity-plugin-visual-editor/next` & `/next/client`                 | Next.js App Router adapter                                                                                                                                  |
 
 ## Verification
 

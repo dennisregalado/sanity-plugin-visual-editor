@@ -228,6 +228,47 @@ describe('short links', () => {
     expect(response!.status).toBe(403)
   })
 
+  test('`links: true` keeps links with the hub, end to end', async () => {
+    const saved = new Map<string, unknown>()
+    const hub: PreviewHubFetcher = {
+      async fetch(input, init) {
+        const req = new Request(input, init)
+        const code = new URL(req.url).pathname.replace('/links/', '')
+        if (req.method === 'PUT') {
+          saved.set(code, ((await req.json()) as {value: unknown}).value)
+          return new Response(null, {status: 204})
+        }
+        return saved.has(code)
+          ? Response.json(saved.get(code))
+          : new Response('Not found', {status: 404})
+      },
+    }
+    const h = handler({hub: () => hub, links: true})
+    const minted = await h.handle(
+      request('/__visual-editor/share', {
+        method: 'POST',
+        body: JSON.stringify({pathname: '/products/hat'}),
+        cookies: await editor(),
+      }),
+    )
+    expect(minted!.status).toBe(200)
+    expect(saved.size).toBe(1)
+    const opened = await h.handle(request(new URL((await minted!.json()).url).pathname))
+    expect(opened!.status).toBe(307)
+    expect(opened!.headers.get('location')).toBe('/products/hat')
+  })
+
+  test('`links: true` without a hub: minting answers 503', async () => {
+    const response = await handler({links: true}).handle(
+      request('/__visual-editor/share', {
+        method: 'POST',
+        body: JSON.stringify({pathname: '/'}),
+        cookies: await editor(),
+      }),
+    )
+    expect(response!.status).toBe(503)
+  })
+
   test('an editor can mint one', async () => {
     const response = await handler().handle(
       request('/__visual-editor/share', {

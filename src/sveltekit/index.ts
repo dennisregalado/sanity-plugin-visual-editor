@@ -38,6 +38,7 @@ import {
   LIVE_EDIT_TTL_S,
   renderPreviewLinkErrorHtml,
   verifyLiveEditToken,
+  withHubLinks,
 } from '../server'
 import {LINK_SESSION_COOKIE, signLinkSession, verifyLinkSession} from '../server/link-session'
 
@@ -595,7 +596,7 @@ export function createSvelteKitVisualEditor(options: CreateSvelteKitVisualEditor
     renderLinkError,
     ...barOptions
   } = options
-  const serverBar = createPreviewBar(barOptions)
+  const serverBar = createPreviewBar({...barOptions, links: withHubLinks(barOptions.links, hub)})
   const kitBar = createSvelteKitPreviewBar({
     bar: serverBar,
     previewSecret: secret,

@@ -8,6 +8,13 @@ import {
   verifyHubRequest,
   verifyHubToken,
 } from '../core/hub-auth'
+import {
+  assertLinkTtl,
+  isPreviewLinkCode,
+  type KVNamespaceLike,
+  parsePreviewLinkValue,
+  previewLinkKey,
+} from '../core/preview-links'
 
 /**
  * Realtime preview hub (LF-INIT-20). One instance per preview perspective, addressed by name
@@ -123,6 +130,11 @@ export interface PreviewHubEnv {
    * service bindings.
    */
   PREVIEW_HUB_SECRET?: string
+  /**
+   * Optional KV namespace for short preview links (`hubLinkStore()` on the site), for sites with
+   * no KV of their own (Oxygen, Vercel, Netlify). Without it, `/links/*` answers 503.
+   */
+  PREVIEW_LINKS?: KVNamespaceLike
   PREVIEW_HUB: {
     getByName(name: string): {fetch(request: Request): Promise<Response>}
   }
@@ -1061,6 +1073,8 @@ export class PreviewHubBinding extends WorkerEntrypoint<PreviewHubEnv> {
 }
 
 async function route(authorized: Request, env: PreviewHubEnv, cors: boolean): Promise<Response> {
+  // Short links aren't per perspective, and never open with a browser token (`TOKEN_PATHS`).
+  if (new URL(authorized.url).pathname.startsWith(LINKS_PREFIX)) return links(authorized, env)
   const perspective = authorized.headers.get(PERSPECTIVE_HEADER) ?? 'drafts'
   if (!/^[\w.,-]{1,256}$/.test(perspective) || ['raw', 'published'].includes(perspective)) {
     return new Response('Invalid perspective', {status: 400})
@@ -1076,6 +1090,46 @@ async function route(authorized: Request, env: PreviewHubEnv, cors: boolean): Pr
   const headers = new Headers(response.headers)
   headers.set('access-control-allow-origin', '*')
   return new Response(response.body, {status: response.status, headers})
+}
+
+const LINKS_PREFIX = '/links/'
+
+/**
+ * Short preview links, for `hubLinkStore()`: `PUT /links/<code>` `{ value, ttlSeconds }` → 204,
+ * `GET /links/<code>` → the stored value, or 404. The site checks expiry itself as well; KV's
+ * TTL removes old links.
+ */
+async function links(request: Request, env: PreviewHubEnv): Promise<Response> {
+  const code = new URL(request.url).pathname.slice(LINKS_PREFIX.length)
+  if (!isPreviewLinkCode(code)) return new Response('Invalid link code', {status: 400})
+  const kv = env.PREVIEW_LINKS
+  if (!kv) return new Response('No PREVIEW_LINKS binding', {status: 503})
+  const key = previewLinkKey(code)
+  if (request.method === 'GET') {
+    const stored = await kv.get(key, 'json')
+    return stored
+      ? Response.json(stored, {headers: {'cache-control': 'no-store'}})
+      : new Response('Not found', {status: 404})
+  }
+  if (request.method === 'PUT') {
+    const body = (await request.json().catch(() => null)) as {
+      value?: unknown
+      ttlSeconds?: unknown
+    } | null
+    const value = parsePreviewLinkValue(body?.value)
+    const ttl = body?.ttlSeconds
+    if (!value || typeof ttl !== 'number') {
+      return new Response('Expected { value, ttlSeconds }', {status: 400})
+    }
+    try {
+      assertLinkTtl(ttl)
+    } catch {
+      return new Response('Invalid ttlSeconds', {status: 400})
+    }
+    await kv.put(key, JSON.stringify(value), {expirationTtl: ttl})
+    return new Response(null, {status: 204})
+  }
+  return new Response('Method not allowed', {status: 405})
 }
 
 /** Browser tokens open only these: a socket for invalidations or live edits, and the long poll. */

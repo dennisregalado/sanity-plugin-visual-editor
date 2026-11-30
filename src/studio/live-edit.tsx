@@ -11,6 +11,7 @@ import {
   type SchemaType,
 } from 'sanity'
 import {createPreviewSecret} from '@sanity/preview-url-secret/create-secret'
+import {trackEdit, type Baseline} from './live-edit-changes'
 
 /**
  * Streams the open document's unsaved form value to the storefront's realtime preview hub, so
@@ -50,7 +51,6 @@ const SOCKET_RETRY_MS = 30_000
 const PING_MS = 20_000
 /** A socket that has not opened by then is given up on (edits go as POSTs meanwhile). */
 const SOCKET_OPEN_TIMEOUT_MS = 5_000
-const SYSTEM_FIELDS = new Set(['_rev', '_updatedAt', '_createdAt', '_system'])
 /**
  * A rich-text field's editor value stays over the form's this long after its last keystroke: the
  * form catches up within ~1 s, and after that the form is the authority (a collaborator's change,
@@ -265,7 +265,7 @@ function createLiveDocumentInput(transport: Transport) {
     const value = props.value as Doc | undefined
     const client = useClient({apiVersion: API_VERSION})
     const user = useCurrentUser()
-    const last = useRef<string | null>(null)
+    const last = useRef<Baseline | null>(null)
     const latest = useRef(value)
     latest.current = value
     const richText = useRef(new Map<string, RichTextOverride>())
@@ -278,25 +278,16 @@ function createLiveDocumentInput(transport: Transport) {
 
     const broadcast = useCallback(
       (base: Doc | undefined) => {
-        if (!base?._id || !base._id.startsWith('drafts.')) return
+        if (!base?._id) return
         let doc = base
         const now = Date.now()
         for (const [key, override] of richText.current) {
           if (now - override.at > RICH_TEXT_HOLD_MS) richText.current.delete(key)
           else doc = setAtPath(doc, override.path, override.blocks) as Doc
         }
-        // Ignore autosaves: they change only `_rev`/`_updatedAt`, not what the page shows.
-        const json = JSON.stringify(doc, (key, field: unknown) =>
-          SYSTEM_FIELDS.has(key) ? undefined : field,
-        )
-        // The first value is what the editor opened; only edits after that are sent.
-        if (last.current === null) {
-          last.current = json
-          return
-        }
-        if (json === last.current) return
-        last.current = json
-        transport.queue(doc, client, user?.id)
+        const edit = trackEdit(last.current, doc)
+        last.current = edit.last
+        if (edit.send) transport.queue(doc, client, user?.id)
       },
       [client, user?.id],
     )

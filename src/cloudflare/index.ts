@@ -110,6 +110,13 @@ const LOCAL_DELAY_MS = 10
 /** Quiet period after the last edit before re-evaluating queries that do not name it. */
 const REST_DELAY_MS = 400
 const RECENT_EVENTS = 50
+/**
+ * A Live API refetch of a locally evaluated query is held back while its documents changed in the
+ * mirror this recently (a `/listen` mutation or an unsaved edit), and asked again after it. Sanity
+ * answers as of a Live event that trails `/listen` by about a second, so applying that answer
+ * would put an older result on the page and flicker it back mid-typing.
+ */
+const SETTLE_MS = 2_000
 /** Larger results are announced by key alone; the tab refetches them. */
 const MAX_PUSH_BYTES = 256_000
 /** Remote query labels kept per held query, and the longest accepted. */
@@ -145,6 +152,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #byTag = new Map<string, Set<string>>()
   #inflight = new Map<string, Promise<unknown>>()
   #recentEvents: {at: number; tags: string[]}[] = []
+  /** When each base ID last changed in the mirror: a `/listen` mutation or an unsaved edit. */
+  #changedAt = new Map<string, number>()
   #mirror = new Mirror((query, params) => this.#fetchRaw(query, params), {
     onDemandTypes: parseTypeList(this.env.PREVIEW_HUB_ON_DEMAND_TYPES),
     listenExcludedTypes: parseTypeList(this.env.PREVIEW_HUB_LISTEN_EXCLUDED_TYPES),
@@ -750,6 +759,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
           }
           if (this.#mirror.loaded && this.#mirror.apply(documentId, result, transition)) {
             this.#lastMutationAt = Date.now()
+            this.#changedAt.set(baseId(documentId), this.#lastMutationAt)
             this.#editedDocs.add(baseId(documentId))
             this.#scheduleLocal()
           }
@@ -802,6 +812,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     await this.#mirror.ready()
     if (!this.#mirror.overlay(doc, seq)) return false
     this.#lastMutationAt = Date.now()
+    this.#changedAt.set(baseId(doc._id), this.#lastMutationAt)
     this.#editedDocs.add(baseId(doc._id))
     this.#flushLocalNow()
     this.#overlayTimer ??= setInterval(() => {
@@ -903,7 +914,14 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         // The refetch lacks unsaved edits; applying it would flicker the page back mid-typing.
         if (entry.local === 'ok' && this.#mirror.overlaid(entry.docs)) return
         try {
+          const startedAt = Date.now()
           const response = await this.#fetchSanity(entry.query, entry.params)
+          // The mirror moved on while Sanity answered, or just before: its local result, already
+          // pushed, is newer than Sanity's answer. Ask Sanity again once the documents settle.
+          if (entry.local === 'ok' && this.#changedSince(entry.docs, startedAt - SETTLE_MS)) {
+            this.#refetchLater(entry.tags)
+            return
+          }
           const didChange = await this.#store(
             key,
             entry.query,
@@ -922,6 +940,23 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       }),
     )
     await this.#publish(changed, 'sweep')
+  }
+
+  /** Whether any of these base IDs changed in the mirror after `since`. */
+  #changedSince(ids: string[], since: number): boolean {
+    return ids.some((id) => (this.#changedAt.get(id) ?? 0) > since)
+  }
+
+  /** Refetch these tags' results once {@link SETTLE_MS} has passed. */
+  #refetchLater(tags: string[]) {
+    setTimeout(() => {
+      for (const tag of tags) this.#pendingTags.add(tag)
+      if (this.#flushTimer) return
+      this.#flushTimer = setTimeout(() => {
+        this.#flushTimer = null
+        this.#queue('sweep', () => this.#flush())
+      }, FLUSH_DELAY_MS)
+    }, SETTLE_MS)
   }
 
   async #publish(changed: string[], source: 'local' | 'rest' | 'sweep') {
@@ -998,6 +1033,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#entries.clear()
     this.#byTag.clear()
     this.#labels.clear()
+    this.#changedAt.clear()
     this.#mirror.clear()
   }
 }

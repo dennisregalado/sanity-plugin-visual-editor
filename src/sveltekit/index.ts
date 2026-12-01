@@ -22,22 +22,18 @@ import type {
   PreviewBarOptions,
   PreviewClient,
   PreviewContext,
-  PreviewHub,
   PreviewHubClientLike,
   PreviewHubFetcher,
   PreviewLinkErrorRenderer,
   PreviewModeSwitch,
 } from '../server'
 import {
-  createLiveEditToken,
   createPreviewBar,
   createPreviewHubClient,
+  createPreviewRoutes,
+  previewHubName,
   deleteCookieHeader,
-  LIVE_EDIT_COOKIE,
-  LIVE_EDIT_PATH,
-  LIVE_EDIT_TTL_S,
   renderPreviewLinkErrorHtml,
-  verifyLiveEditToken,
   withHubLinks,
 } from '../server'
 import {LINK_SESSION_COOKIE, signLinkSession, verifyLinkSession} from '../server/link-session'
@@ -213,24 +209,18 @@ export function createSvelteKitPreviewBar(options: SvelteKitPreviewBarOptions) {
 export type SvelteKitPreviewBar = ReturnType<typeof createSvelteKitPreviewBar>
 
 export type HandleVisualEditorLiveEditOptions = {
-  /** Secret used to sign and verify the live-edit session cookie. */
+  /** Signs and verifies the live-edit session cookie. */
   secret: string | (() => string)
   /** Server Sanity client used to validate preview secrets on session start. */
   client: Parameters<typeof validatePreviewUrl>[0]
-  /** Resolve the preview hub for a perspective name (`drafts`, `rABC,drafts`). */
-  hubFor: (name: string) => PreviewHub | null
-  /** Resolve the preview hub for the current request's Sanity client. */
-  previewHub: (client: PreviewHubClientLike) => PreviewHub | null
-  /** Live-edit base path. Default `/api/preview/live-edit`. */
-  liveEditPath?: string
-  /** Realtime preview events long-poll path. Default `/api/preview/events`. */
-  eventsPath?: string
-  /** Realtime preview WebSocket path. Default `/api/preview/socket`. */
-  socketPath?: string
-  /** Debug hub prefix (`/stats` and `/bench`). Default `/api/preview/hub`. */
-  debugPath?: string
-  /** Cookie name for the live-edit session. Default `sanity-live-edit`. */
-  cookieName?: string
+  /** The hub: a service binding (`() => env.PREVIEW_HUB`) or `() => remotePreviewHub(...)`. */
+  hub: () => PreviewHubFetcher | undefined
+  /**
+   * Base path of the hub routes (`createPreviewRoutes`): `socket`, `events`, `live-edit`,
+   * `live-edit/session`, `live-edit/socket`, `hub/{stats,bench}`. Default `/api/preview`, which the
+   * browser and the Studio plugin expect.
+   */
+  basePath?: string
   /** Max live-edit payload size in bytes. Default `1_000_000`. */
   maxBytes?: number
 }
@@ -257,8 +247,6 @@ export type HandleVisualEditorOptions = {
   renderLinkError?: PreviewLinkErrorRenderer
 }
 
-const NO_STORE = {'cache-control': 'private, no-store'}
-
 function formatSetCookie(
   name: string,
   value: string,
@@ -283,8 +271,9 @@ function formatSetCookie(
  * - Applies the perspective cookie (`handlePreviewPerspective`) and `?studio-preview` bypass.
  * - Handles `/p/<code>` short preview link redirects and customizable error HTML screens.
  * - Handles all `/__visual-editor/{perspective,exit,resolve,document,share}` endpoints.
- * - When `liveEdit` is configured, handles `/api/preview/{socket,events,live-edit,live-edit/session,live-edit/socket,hub/*}`
- *   including Cloudflare WebSocket `101` upgrades before `resolve()`.
+ * - When `liveEdit` is configured, handles the hub routes (`createPreviewRoutes`):
+ *   `/api/preview/{socket,events,live-edit,live-edit/session,live-edit/socket,hub/*}`, including
+ *   Cloudflare WebSocket `101` upgrades before `resolve()` and, for a remote hub, direct URLs.
  *
  * Place in `sequence(...)` right after `@sanity/sveltekit`'s `handlePreviewMode`.
  */
@@ -293,16 +282,19 @@ export function handleVisualEditor(options: HandleVisualEditorOptions) {
   const handleLinks = options.handleLinks ?? true
   const barBase = bar.basePath.replace(/\/+$/, '')
   const linkBase = bar.linkRoute.replace(/\/+$/, '')
-  const liveEditPath = (liveEdit?.liveEditPath ?? LIVE_EDIT_PATH).replace(/\/+$/, '')
-  const liveEditSessionPath = `${liveEditPath}/session`
-  const liveEditSocketPath = `${liveEditPath}/socket`
-  const eventsPath = (liveEdit?.eventsPath ?? '/api/preview/events').replace(/\/+$/, '')
-  const socketPath = (liveEdit?.socketPath ?? '/api/preview/socket').replace(/\/+$/, '')
-  const debugPath = (liveEdit?.debugPath ?? '/api/preview/hub').replace(/\/+$/, '')
-  const liveEditCookie = liveEdit?.cookieName ?? LIVE_EDIT_COOKIE
-  const maxBytes = liveEdit?.maxBytes ?? 1_000_000
-  const liveEditSecret = () =>
-    liveEdit ? (typeof liveEdit.secret === 'function' ? liveEdit.secret() : liveEdit.secret) : ''
+  // A tab's hub comes from this request's preview state (no live ticket needed): set per request
+  // just before the routes run.
+  const tabHubs = new WeakMap<Request, string | null>()
+  const routes = liveEdit
+    ? createPreviewRoutes({
+        secret: liveEdit.secret,
+        hub: liveEdit.hub,
+        client: liveEdit.client,
+        basePath: liveEdit.basePath,
+        maxBytes: liveEdit.maxBytes,
+        fallbackHub: (request) => tabHubs.get(request) ?? null,
+      })
+    : null
 
   return async ({
     event,
@@ -425,134 +417,18 @@ export function handleVisualEditor(options: HandleVisualEditorOptions) {
     if (pathname === `${barBase}/share` && method === 'POST') return bar.share(event)
 
     // 3. Realtime preview hub & Studio live-edit endpoints (HTTP + WebSocket 101 upgrades).
-    if (liveEdit) {
-      if (pathname === socketPath || pathname === liveEditSocketPath) {
-        // A plain GET asks how to connect: a remote hub answers with URLs the browser opens on
-        // the hub itself; a service binding answers 426, and the browser upgrades here.
-        const upgrade = event.request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-        if (!upgrade && method !== 'GET') {
-          return new Response('Expected a WebSocket', {status: 426, headers: NO_STORE})
-        }
-        let hub: PreviewHub | null
-        if (pathname === liveEditSocketPath) {
-          if (!(await verifyLiveEditToken(liveEditSecret(), event.cookies.get(liveEditCookie)))) {
-            return new Response('No live-edit session', {status: 401, headers: NO_STORE})
-          }
-          hub = liveEdit.hubFor('drafts')
-          if (!hub) return new Response('No preview hub', {status: 503, headers: NO_STORE})
-        } else {
-          if (!sanity?.previewEnabled) {
-            return new Response('Preview mode only', {status: 403, headers: NO_STORE})
-          }
-          hub = liveEdit.previewHub(sanity.client as unknown as PreviewHubClientLike)
-          if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
-        }
-        if (!upgrade) {
-          const connect = await hub.connect({liveEdit: pathname === liveEditSocketPath})
-          if (!connect) {
-            return new Response('Expected a WebSocket', {status: 426, headers: NO_STORE})
-          }
-          return Response.json(connect, {headers: NO_STORE})
-        }
-        return pathname === liveEditSocketPath ? hub.editSocket() : hub.socket(event.url.search)
-      }
-
-      if (pathname === eventsPath && method === 'GET') {
-        if (!sanity?.previewEnabled) {
-          return new Response('Preview mode only', {status: 403, headers: NO_STORE})
-        }
-        const hub = liveEdit.previewHub(sanity.client as unknown as PreviewHubClientLike)
-        if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
-        const upstream = await hub.events(event.url.search, event.request.signal)
-        return new Response(await upstream.text(), {
-          status: upstream.status,
-          headers: {'content-type': 'application/json', ...NO_STORE},
-        })
-      }
-
-      if (pathname === liveEditSessionPath && method === 'POST') {
-        const {isValid} = await validatePreviewUrl(liveEdit.client, event.url.toString())
-        if (!isValid)
-          return new Response('Invalid preview secret', {status: 401, headers: NO_STORE})
-        const token = await createLiveEditToken(liveEditSecret())
-        const headers = new Headers(NO_STORE)
-        headers.append(
-          'set-cookie',
-          formatSetCookie(liveEditCookie, token, {
-            path: liveEditPath,
-            httpOnly: true,
-            sameSite: 'strict',
-            secure: event.url.protocol === 'https:',
-            maxAge: LIVE_EDIT_TTL_S,
-          }),
-        )
-        return new Response(null, {status: 204, headers})
-      }
-
-      if (pathname === liveEditPath && method === 'POST') {
-        if (!(await verifyLiveEditToken(liveEditSecret(), event.cookies.get(liveEditCookie)))) {
-          return new Response('No live-edit session', {status: 401, headers: NO_STORE})
-        }
-        const text = await event.request.text()
-        if (text.length > maxBytes) {
-          return new Response('Document too large', {status: 413, headers: NO_STORE})
-        }
-        let body: {document?: {_id?: unknown; _type?: unknown}; seq?: unknown}
-        try {
-          body = JSON.parse(text) as typeof body
-        } catch {
-          return new Response('Invalid JSON', {status: 400, headers: NO_STORE})
-        }
-        if (
-          !body.document ||
-          typeof body.document._id !== 'string' ||
-          !body.document._id.startsWith('drafts.') ||
-          typeof body.seq !== 'number'
-        ) {
-          return new Response('Expected { document: draft, seq }', {status: 400, headers: NO_STORE})
-        }
-        const hub = liveEdit.hubFor('drafts')
-        if (!hub) {
-          return Response.json({applied: false}, {status: 503, headers: NO_STORE})
-        }
-        const applied = await hub.overlay(body.document as {_id: string; _type?: string}, body.seq)
-        return Response.json({applied}, {status: 202, headers: NO_STORE})
-      }
-
-      if (pathname.startsWith(`${debugPath}/`) && method === 'GET') {
-        const sub = pathname.slice(debugPath.length + 1)
-        if (!sanity?.previewEnabled) {
-          return new Response('Preview mode only', {status: 403, headers: NO_STORE})
-        }
-        if (sub !== 'stats' && sub !== 'bench') {
-          return new Response('Not found', {status: 404, headers: NO_STORE})
-        }
-        const hub = liveEdit.previewHub(sanity.client as unknown as PreviewHubClientLike)
-        if (!hub) {
-          const cfg = (sanity.client as unknown as PreviewHubClientLike).config()
-          const name = Array.isArray(cfg.perspective)
-            ? cfg.perspective.join(',')
-            : typeof cfg.perspective === 'string' && cfg.perspective
-              ? cfg.perspective
-              : 'drafts'
-          return Response.json(
-            {
-              hub: null,
-              perspective: name,
-              reason:
-                name === 'published' || name === 'raw'
-                  ? `The ${name} perspective has no hub: reads go straight to Sanity. Switch the preview bar to Drafts or a release.`
-                  : 'No PREVIEW_HUB binding.',
-            },
-            {headers: NO_STORE},
-          )
-        }
-        const upstream = await hub.debug(`/${sub}${event.url.search}`)
-        return new Response(await upstream.text(), {
-          status: upstream.status,
-          headers: {'content-type': 'application/json', ...NO_STORE},
-        })
-      }
+    if (routes) {
+      tabHubs.set(
+        event.request,
+        sanity?.previewEnabled
+          ? previewHubName(
+              sanity.previewPerspective ??
+                (sanity.client as Partial<PreviewHubClientLike>).config?.().perspective,
+            )
+          : null,
+      )
+      const response = await routes.handle(event.request)
+      if (response) return response
     }
 
     return resolve(event)
@@ -571,7 +447,7 @@ export type CreateSvelteKitVisualEditorOptions = PreviewBarOptions & {
   /** Cloudflare service binding getter (`() => env.PREVIEW_HUB`) for the realtime preview hub. */
   hub?: () => PreviewHubFetcher | undefined
   /** Extra live-edit path/cookie overrides (only needed if using non-default paths). */
-  liveEdit?: Omit<HandleVisualEditorLiveEditOptions, 'secret' | 'client' | 'hubFor' | 'previewHub'>
+  liveEdit?: Omit<HandleVisualEditorLiveEditOptions, 'secret' | 'client' | 'hub'>
   /** Handle `/p/<code>` directly inside `handle`. Default `true`. */
   handleLinks?: boolean
   /** Custom renderer for expired/unavailable `/p/<code>` screens (HTML string or `Response`). */
@@ -613,16 +489,7 @@ export function createSvelteKitVisualEditor(options: CreateSvelteKitVisualEditor
               client as PreviewClient & {withConfig(c: Record<string, unknown>): PreviewClient}
             ).withConfig({perspective: 'published', useCdn: true})
         : undefined),
-    liveEdit:
-      client && hub
-        ? {
-            ...liveEdit,
-            secret,
-            client,
-            hubFor,
-            previewHub,
-          }
-        : undefined,
+    liveEdit: client && hub ? {...liveEdit, secret, client, hub} : undefined,
     handleLinks,
     renderLinkError,
   })

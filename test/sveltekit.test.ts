@@ -3,7 +3,13 @@ import {afterEach, describe, expect, test, vi} from 'vitest'
 
 import {RELEASES_QUERY} from '../src/core/perspective'
 import {memoryStore} from '../src/core/preview-links'
-import {createPreviewBar, type PreviewClient} from '../src/server'
+import {verifyHubToken} from '../src/core/hub-auth'
+import {
+  createPreviewBar,
+  remotePreviewHub,
+  type PreviewClient,
+  type PreviewHubFetcher,
+} from '../src/server'
 import {createSvelteKitPreviewBar, createSvelteKitVisualEditor} from '../src/sveltekit'
 
 const ORIGIN = 'https://shop.example'
@@ -209,5 +215,70 @@ describe('createSvelteKitVisualEditor short links', () => {
       body: '{"pathname":"/"}',
     })
     expect((await editor.handle({event: reshare.event, resolve})).status).toBe(403)
+  })
+})
+
+describe('handle: hub routes (createPreviewRoutes)', () => {
+  const editorJar = () => new Map([['__sanity_preview', {value: SECRET}]])
+  const resolve = vi.fn(async () => new Response('page'))
+
+  function withHub(hub: () => PreviewHubFetcher | undefined) {
+    return createSvelteKitVisualEditor({
+      brand: {title: 'Acme'},
+      secret: SECRET,
+      client: fakeClient() as never,
+      hub,
+    })
+  }
+
+  test('a binding: the tab socket goes to the hub for the request perspective', async () => {
+    const seen: Request[] = []
+    const binding: PreviewHubFetcher = {
+      fetch: async (input, init) => {
+        seen.push(new Request(input, init))
+        return new Response('upgraded')
+      },
+    }
+    const jar = editorJar()
+    jar.set('sanity-preview-perspective', {value: 'rA,drafts'})
+    const {event} = fakeEvent('/api/preview/socket?after=x%3A1', jar, {
+      headers: {upgrade: 'websocket'},
+    })
+    const response = await withHub(() => binding).handle({event, resolve})
+    expect(await response.text()).toBe('upgraded')
+    expect(seen[0]!.url).toBe('https://preview-hub.internal/socket?after=x%3A1')
+    expect(seen[0]!.headers.get('x-preview-perspective')).toBe('rA,drafts')
+  })
+
+  test('a remote hub: a plain GET gets direct URLs for the request perspective', async () => {
+    const remote = remotePreviewHub({
+      url: 'https://hub.example',
+      secret: 'hub',
+      fetch: vi.fn() as never,
+    })
+    const jar = editorJar()
+    jar.set('sanity-preview-perspective', {value: 'rA,drafts'})
+    const {event} = fakeEvent('/api/preview/socket', jar)
+    const response = await withHub(() => remote).handle({event, resolve})
+    const info = await response.json()
+    expect(await verifyHubToken('hub', new URL(info.socket).searchParams.get('token'))).toEqual({
+      perspective: 'rA,drafts',
+      liveEdit: false,
+    })
+  })
+
+  test('outside preview: 403; live edits without a session: 401; other paths resolve', async () => {
+    const binding: PreviewHubFetcher = {fetch: vi.fn()}
+    const editor = withHub(() => binding)
+    const socket = fakeEvent('/api/preview/socket', new Map(), {headers: {upgrade: 'websocket'}})
+    expect((await editor.handle({event: socket.event, resolve})).status).toBe(403)
+    const edit = fakeEvent('/api/preview/live-edit', editorJar(), {
+      method: 'POST',
+      body: JSON.stringify({document: {_id: 'drafts.a'}, seq: 1}),
+    })
+    expect((await editor.handle({event: edit.event, resolve})).status).toBe(401)
+    const page = fakeEvent('/products/hat')
+    expect(await (await editor.handle({event: page.event, resolve})).text()).toBe('page')
+    expect(binding.fetch).not.toHaveBeenCalled()
   })
 })

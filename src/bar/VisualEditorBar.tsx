@@ -317,6 +317,7 @@ export function VisualEditorBar({
                 />
               </StudioTooltip>
             </span>
+            <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
             <PerspectiveMenu
               releases={data.releases}
               releasesError={data.releasesError}
@@ -385,7 +386,6 @@ export function VisualEditorBar({
                 setOverflow={setOverflow}
               />
             )}
-            <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
             {editAction && (
               <span
                 style={{display: 'flex', marginLeft: 4}}
@@ -446,7 +446,7 @@ export function VisualEditorBar({
   )
 }
 
-/** The Studio document pane's "…" menu, beside Edit. */
+/** The Studio document pane's "…" menu, beside Exit. */
 function MoreMenu({
   path,
   menu,
@@ -473,8 +473,8 @@ function MoreMenu({
             }}
             popover={{
               animate: true,
-              placement: 'bottom-end',
-              fallbackPlacements: ['bottom-start'],
+              placement: 'bottom-start',
+              fallbackPlacements: ['bottom-end'],
               portal: true,
               tone: 'default',
               zOffset: 3000,

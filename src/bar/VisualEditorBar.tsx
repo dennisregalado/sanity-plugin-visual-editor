@@ -51,7 +51,16 @@ import {
 
 const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
-.visual-editor-bar .preview-bar-start { flex: 1; min-width: 0; }
+.visual-editor-bar { container-type: inline-size; }
+.visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
+@container (min-width: 760px) {
+  .visual-editor-bar .preview-bar-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .visual-editor-bar .preview-bar-center { justify-self: center; }
+  .visual-editor-bar .preview-bar-end { justify-self: end; }
+}
 `
 
 export function VisualEditorBar({
@@ -308,6 +317,15 @@ export function VisualEditorBar({
                 />
               </StudioTooltip>
             </span>
+            <PerspectiveMenu
+              releases={data.releases}
+              releasesError={data.releasesError}
+              perspective={perspective}
+              onOpenChange={(open) => setOverflow('perspective', open)}
+              onSelect={switchPerspective}
+            />
+          </div>
+          <div className="preview-bar-center">
             {data.search && (
               <PagePicker
                 preview={
@@ -325,13 +343,6 @@ export function VisualEditorBar({
                 onHoverChange={(hovered) => setOverflow('page-picker', hovered)}
               />
             )}
-            <PerspectiveMenu
-              releases={data.releases}
-              releasesError={data.releasesError}
-              perspective={perspective}
-              onOpenChange={(open) => setOverflow('perspective', open)}
-              onSelect={switchPerspective}
-            />
           </div>
           <div className="preview-bar-end">
             <InspectorButton

@@ -102,6 +102,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "history": "^5.3.0",
+    "jsdom": "^29.1.1",
     "next": "^16.4.6",
     "prettier": "^3.10.0",
     "prettier-plugin-packagejson": "^3.0.2",
@@ -121,9 +122,9 @@
     "next": "^15 || ^16",
     "react": "^18 || ^19",
     "react-dom": "^18 || ^19",
+    "react-router": "^7 || ^8",
     "sanity": "^6",
-    "styled-components": "^6.1",
-    "react-router": "^7 || ^8"
+    "styled-components": "^6.1"
   },
   "peerDependenciesMeta": {
     "@portabletext/editor": {

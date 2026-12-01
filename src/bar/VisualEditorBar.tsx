@@ -51,16 +51,7 @@ import {
 
 const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
-.visual-editor-bar { border-bottom: 1px solid var(--card-border-color); container-type: inline-size; }
-.visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
-@container (min-width: 760px) {
-  .visual-editor-bar .preview-bar-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  }
-  .visual-editor-bar .preview-bar-center { justify-self: center; }
-  .visual-editor-bar .preview-bar-end { justify-self: end; }
-}
+.visual-editor-bar .preview-bar-start { flex: 1; min-width: 0; }
 `
 
 export function VisualEditorBar({
@@ -297,7 +288,7 @@ export function VisualEditorBar({
         as="nav"
         aria-label="Visual Editor"
         padding={3}
-        borderBottom={false}
+        borderBottom
         ref={setBarElement}
         className="preview-bar-card visual-editor-bar"
         style={{width: '100%'}}
@@ -317,6 +308,42 @@ export function VisualEditorBar({
                 />
               </StudioTooltip>
             </span>
+            {data.search && (
+              <PagePicker
+                preview={
+                  toolPage ? (
+                    <NativePagePreview
+                      sanity={native}
+                      document={toolPage}
+                      fallback={pageFallbackTitle(path)}
+                    />
+                  ) : null
+                }
+                path={path}
+                loading={toolPage === undefined}
+                onOpen={openSearch}
+                onHoverChange={(hovered) => setOverflow('page-picker', hovered)}
+              />
+            )}
+            <PerspectiveMenu
+              releases={data.releases}
+              releasesError={data.releasesError}
+              perspective={perspective}
+              onOpenChange={(open) => setOverflow('perspective', open)}
+              onSelect={switchPerspective}
+            />
+          </div>
+          <div className="preview-bar-end">
+            <InspectorButton
+              active={inspector}
+              onToggle={toggleInspector}
+              onHoverChange={(hovered) => setOverflow('inspector', hovered)}
+            />
+            <ViewportButton
+              onChange={(mode) => postToHost({type: 'sanity-visual-editor:viewport', mode})}
+              onOpenChange={(open) => setOverflow('viewport-menu', open)}
+              onHoverChange={(hovered) => setOverflow('viewport', hovered)}
+            />
             {signedIn && studioReady && (
               <span
                 style={{display: 'flex'}}
@@ -337,44 +364,6 @@ export function VisualEditorBar({
                 </StudioTooltip>
               </span>
             )}
-            <PerspectiveMenu
-              releases={data.releases}
-              releasesError={data.releasesError}
-              perspective={perspective}
-              onOpenChange={(open) => setOverflow('perspective', open)}
-              onSelect={switchPerspective}
-            />
-          </div>
-          <div className="preview-bar-center">
-            {data.search && (
-              <PagePicker
-                preview={
-                  toolPage ? (
-                    <NativePagePreview
-                      sanity={native}
-                      document={toolPage}
-                      fallback={pageFallbackTitle(path)}
-                    />
-                  ) : null
-                }
-                path={path}
-                loading={toolPage === undefined}
-                onOpen={openSearch}
-                onHoverChange={(hovered) => setOverflow('page-picker', hovered)}
-              />
-            )}
-          </div>
-          <div className="preview-bar-end">
-            <InspectorButton
-              active={inspector}
-              onToggle={toggleInspector}
-              onHoverChange={(hovered) => setOverflow('inspector', hovered)}
-            />
-            <ViewportButton
-              onChange={(mode) => postToHost({type: 'sanity-visual-editor:viewport', mode})}
-              onOpenChange={(open) => setOverflow('viewport-menu', open)}
-              onHoverChange={(hovered) => setOverflow('viewport', hovered)}
-            />
             {data.links && (
               <ShareMenu
                 sharing={data.sharing}

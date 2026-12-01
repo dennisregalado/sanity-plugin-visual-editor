@@ -491,7 +491,7 @@ The same setup without OpenNext, with three differences:
 
 ## Verification
 
-After setup or upgrades, follow [TESTING.md](./TESTING.md) (designed for both humans and AI agents) to verify `/p/<code>` links, Visual Editor, click-to-edit overlays, keystroke live edits, Preview Hub stats, and Cloudflare WebSocket `101` upgrades end-to-end.
+After setup or upgrades, follow [TESTING.md](./TESTING.md) (designed for both humans and AI agents) to verify `/p/<code>` links, Visual Editor, click-to-edit overlays, keystroke live edits, Preview Hub stats and WebSockets end-to-end. It has a checklist per hosting setup: Cloudflare with a service binding, and a remote hub (Hydrogen on Oxygen, Next on Vercel or Netlify) with hub authorization, direct browser sockets and hub-kept short links.
 
 ## License
 

@@ -9,7 +9,11 @@ import {
   verifyHubToken,
   type HubRequestClaims,
 } from '../src/core/hub-auth'
-import {createPreviewHubClient, remotePreviewHub} from '../src/server/preview-hub'
+import {
+  createPreviewHubClient,
+  isRemotePreviewHub,
+  remotePreviewHub,
+} from '../src/server/preview-hub'
 
 const SECRET = 'test-secret'
 const NOW = 1_800_000_000_000
@@ -165,8 +169,13 @@ describe('remotePreviewHub', () => {
     })
   })
 
-  test('a service binding has no connect URLs', async () => {
-    const {hubFor} = createPreviewHubClient(() => ({fetch: async () => new Response()}))
+  test('a service binding has no connect URLs, though a Fetcher has a TCP connect()', async () => {
+    const tcp = vi.fn()
+    const binding = {fetch: async () => new Response(), connect: tcp}
+    const {hubFor} = createPreviewHubClient(() => binding)
     expect(await hubFor('drafts')!.connect()).toBe(null)
+    expect(tcp).not.toHaveBeenCalled()
+    expect(isRemotePreviewHub(binding)).toBe(false)
+    expect(isRemotePreviewHub(setup().remote)).toBe(true)
   })
 })

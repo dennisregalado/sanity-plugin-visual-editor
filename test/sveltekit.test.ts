@@ -299,3 +299,42 @@ describe('createSvelteKitVisualEditor bar config', () => {
     })
   })
 })
+
+describe('createSvelteKitVisualEditor props (for <VisualEditor />)', () => {
+  const base = {brand: {title: 'Acme'}, secret: SECRET, client: fakeClient() as never}
+  const preview = () => fakeEvent('/', new Map([['__sanity_preview', {value: SECRET}]])).event
+
+  test('a binding: preview on, the bar route, no direct flag', () => {
+    // A Cloudflare `Fetcher` has a `connect()` of its own (TCP); it isn't a remote hub.
+    const binding = {fetch: vi.fn(), connect: vi.fn()}
+    const editor = createSvelteKitVisualEditor({...base, hub: () => binding})
+    expect(editor.props(preview())).toEqual({enabled: true, basePath: '/__visual-editor'})
+    expect(editor.props(fakeEvent('/').event).enabled).toBe(false)
+  })
+
+  test('a remote hub: direct; moved hub routes: their paths', () => {
+    const remote = remotePreviewHub({url: 'https://hub.example', secret: 'h', fetch: vi.fn()})
+    const editor = createSvelteKitVisualEditor({
+      ...base,
+      basePath: '/__bar',
+      hub: () => remote,
+      liveEdit: {basePath: '/hub/'},
+    })
+    expect(editor.props(preview())).toEqual({
+      enabled: true,
+      basePath: '/__bar',
+      direct: true,
+      socketPath: '/hub/socket',
+      eventsPath: '/hub/events',
+    })
+  })
+
+  test('no hub: nothing to follow', () => {
+    const editor = createSvelteKitVisualEditor(base)
+    expect(editor.props(preview())).toEqual({
+      enabled: true,
+      basePath: '/__visual-editor',
+      live: false,
+    })
+  })
+})

@@ -36,6 +36,7 @@ import {
 } from './link-session'
 import {
   createPreviewHubClient,
+  isRemotePreviewHub,
   previewHubName,
   type PreviewHub,
   type PreviewHubFetcher,
@@ -184,7 +185,7 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
   if (!secret) throw new Error('sanity-visual-editor: `secret` is empty')
   const bar = createPreviewBar({...barOptions, links: withHubLinks(barOptions.links, hub)})
   const {hubFor, previewHub} = createPreviewHubClient(hub ?? (() => undefined))
-  const direct = Boolean(hub?.()?.connect)
+  const direct = isRemotePreviewHub(hub?.())
 
   const modeBase = trim(previewModePath)
   const barBase = trim(bar.options.basePath)

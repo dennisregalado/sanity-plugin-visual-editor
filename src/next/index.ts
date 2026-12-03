@@ -31,6 +31,7 @@ import {
   createPreviewHubClient,
   createLiveTicket,
   createPreviewRoutes,
+  isRemotePreviewHub,
   previewHubName,
   type PreviewBar,
   type PreviewBarOptions,
@@ -259,7 +260,9 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
       if (!name) return null
       const ticket = await createLiveTicket(getSecret(), name)
       const rendered = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`
-      return getService()?.connect ? {ticket, rendered, direct: true} : {ticket, rendered}
+      return isRemotePreviewHub(getService())
+        ? {ticket, rendered, direct: true}
+        : {ticket, rendered}
     },
 
     /**

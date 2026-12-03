@@ -84,7 +84,7 @@ export const handle = sequence(handleSanity, visualEditor.handle)
 
 ### 4. Preview Bar Page (`src/routes/__visual-editor/`)
 
-The bar's own page, which the storefront frames over itself in draft mode. Its data carries the server config (Studio path, Visual Editor tool, releases, …), so the page passes nothing else.
+The bar's own page, which the storefront frames over itself in draft mode. Its data carries the server config (Studio path, Visual Editor tool, releases, …), so the component needs no props.
 
 ```ts
 // src/routes/__visual-editor/+page.server.ts
@@ -96,59 +96,36 @@ export const load = visualEditor.loadBar
 ```svelte
 <!-- src/routes/__visual-editor/+page.svelte -->
 <script lang="ts">
-  let {data} = $props()
-  let element: HTMLDivElement
-
-  // Remounts when `data` changes, as Next.js's `PreviewBarFrame` does.
-  $effect(() => {
-    const barData = data
-    let cancelled = false
-    let unmount: (() => void) | undefined
-    import('sanity-plugin-visual-editor/bar').then(({mountPreviewBar}) => {
-      if (!cancelled) unmount = mountPreviewBar(element, barData)
-    })
-    return () => {
-      cancelled = true
-      unmount?.()
-    }
-  })
+  import {PreviewBarFrame} from 'sanity-plugin-visual-editor/sveltekit/client'
 </script>
 
-<div bind:this={element} style="height: 100%"></div>
+<PreviewBarFrame />
 ```
 
-The frame is transparent, so keep site chrome (headers, footers) out of this route's layout, for example with a route group.
+The frame is transparent, so keep site chrome (headers, footers) out of this route's layout, for example with a route group. To pass the bar's client options (`studioConfig`, …), use `<PreviewBarFrame options={...} />`.
 
-### 5. Storefront Layout (`src/routes/+layout.svelte`)
+### 5. Storefront Layout (`src/routes/+layout.server.ts`, `+layout.svelte`)
+
+```ts
+// src/routes/+layout.server.ts
+import {visualEditor} from '$lib/server/visual-editor'
+
+export const load = (event) => ({visualEditor: visualEditor.props(event)})
+```
 
 ```svelte
+<!-- src/routes/+layout.svelte -->
 <script lang="ts">
-  import {goto, refreshAll} from '$app/navigation'
-  import {page} from '$app/state'
-  import type {PreviewBarHost} from 'sanity-plugin-visual-editor/host'
+  import {VisualEditor} from 'sanity-plugin-visual-editor/sveltekit/client'
 
-  let host: PreviewBarHost | undefined = $state.raw()
-  $effect(() => {
-    if (!preview) return
-    let cancelled = false
-    import('sanity-plugin-visual-editor/host').then(({connectVisualEditor}) => {
-      if (cancelled) return
-      host = connectVisualEditor({
-        enabled: true,
-        position: 'top',
-        refresh: refreshAll,
-        navigate: (href) => goto(href),
-      })
-    })
-    return () => {
-      cancelled = true
-      host?.destroy()
-      host = undefined
-    }
-  })
-  $effect(() => host?.setPath(page.url.pathname + page.url.search))
+  let {children} = $props()
 </script>
+
+<VisualEditor />
+{@render children()}
 ```
+
+`<VisualEditor />` reads `page.data.visualEditor`: whether preview is on, the bar's route, and whether the hub is remote. It mounts the bar only in preview (its code loads from a dynamic import), answers the Studio's Visual Editor inside its frame, reruns `load` functions with `refreshAll()` (`invalidateAll()` on Kit before 2.27) when content changes, and moves with `goto`. Props override the server data: `position="top"`, `live={false}`, `onLiveChange={(change) => ...}`. The components are Svelte 5 source, compiled by your build; they need SvelteKit 2.12 or later (`$app/state`).
 
 ### 6. Click-to-Edit Annotations
 
@@ -521,6 +498,7 @@ The same setup without OpenNext, with three differences:
 | `sanity-plugin-visual-editor`                                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)                                                                                 |
 | `sanity-plugin-visual-editor/studio`                                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                                                                                      |
 | `sanity-plugin-visual-editor/sveltekit`                             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                                                                                     |
+| `sanity-plugin-visual-editor/sveltekit/client`                      | SvelteKit components (`<VisualEditor />`, `<PreviewBarFrame />`)                                                                                                                   |
 | `sanity-plugin-visual-editor/server`                                | Framework-agnostic server handlers, `createVisualEditorHandler`, `createPreviewRoutes`, `createPreviewHubClient`, `remotePreviewHub`, `hubLinkStore`, `renderPreviewLinkErrorHtml` |
 | `sanity-plugin-visual-editor/host`                                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`)                                                                   |
 | `sanity-plugin-visual-editor/bar`                                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                                                                                    |

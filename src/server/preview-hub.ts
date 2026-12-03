@@ -31,9 +31,15 @@ export type PreviewHubFetcher = {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>
   /**
    * Set by {@link remotePreviewHub}: URLs a browser opens to reach the hub directly. A service
-   * binding has none; its browsers go through the site's own socket route.
+   * binding has none; its browsers go through the site's own socket route. (Not `connect`: a
+   * Cloudflare `Fetcher` already has a `connect()`, for TCP sockets.)
    */
-  connect?(perspective: string, liveEdit: boolean): Promise<HubConnectInfo>
+  hubConnectInfo?(perspective: string, liveEdit: boolean): Promise<HubConnectInfo>
+}
+
+/** Whether the hub is reached over HTTPS ({@link remotePreviewHub}), not through a binding. */
+export function isRemotePreviewHub(hub: PreviewHubFetcher | undefined | null): boolean {
+  return typeof hub?.hubConnectInfo === 'function'
 }
 
 export type RemotePreviewHubOptions = {
@@ -88,7 +94,7 @@ export function remotePreviewHub(options: RemotePreviewHubOptions): PreviewHubFe
         signal: init.signal ?? undefined,
       })
     },
-    async connect(perspective, liveEdit) {
+    async hubConnectInfo(perspective, liveEdit) {
       const {token, expiresAt} = await createHubToken(options.secret, {perspective, liveEdit})
       const q = `?token=${encodeURIComponent(token)}`
       const socket = new URL(`/socket${q}`, origin)
@@ -191,7 +197,9 @@ export function createPreviewHubClient(getService: () => PreviewHubFetcher | und
         })
       },
       async connect(options) {
-        return service.connect ? service.connect(name, options?.liveEdit === true) : null
+        return service.hubConnectInfo
+          ? service.hubConnectInfo(name, options?.liveEdit === true)
+          : null
       },
     }
   }

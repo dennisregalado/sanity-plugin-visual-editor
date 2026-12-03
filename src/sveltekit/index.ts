@@ -31,6 +31,7 @@ import {
   createPreviewBar,
   createPreviewHubClient,
   createPreviewRoutes,
+  isRemotePreviewHub,
   previewHubName,
   deleteCookieHeader,
   renderPreviewLinkErrorHtml,
@@ -435,6 +436,25 @@ export function handleVisualEditor(options: HandleVisualEditorOptions) {
   }
 }
 
+/**
+ * What `visualEditor.props(event)` hands the root layout, for `<VisualEditor />`
+ * (`sanity-plugin-visual-editor/sveltekit/client`). Serializable.
+ */
+export type SvelteKitVisualEditorProps = {
+  /** Preview mode is on for this request. */
+  enabled: boolean
+  /** The bar's route. */
+  basePath?: string
+  /** The hub is remote (`remotePreviewHub`): the browser asks for hub URLs before its socket. */
+  direct?: boolean
+  /** The hub's socket route, when `liveEdit.basePath` moved it from `/api/preview`. */
+  socketPath?: string
+  /** The hub's long-poll route, when `liveEdit.basePath` moved it. */
+  eventsPath?: string
+  /** `false` with no `hub`: there is nothing to follow. */
+  live?: boolean
+}
+
 export type CreateSvelteKitVisualEditorOptions = PreviewBarOptions & {
   /** Shared preview secret (used for both `__sanity_preview` cookie and live-edit session HMAC). */
   secret: string | (() => string)
@@ -458,7 +478,7 @@ export type CreateSvelteKitVisualEditorOptions = PreviewBarOptions & {
  * One-stop SvelteKit setup: combines `createPreviewBar`, `createSvelteKitPreviewBar`,
  * `createPreviewHubClient`, and `handleVisualEditor` into a single config object.
  *
- * Returns `{ handle, loadBar, openLink, hubFor, previewHub, bar }`.
+ * Returns `{ handle, loadBar, props, openLink, hubFor, previewHub, bar }`.
  */
 export function createSvelteKitVisualEditor(options: CreateSvelteKitVisualEditorOptions) {
   const {
@@ -494,9 +514,30 @@ export function createSvelteKitVisualEditor(options: CreateSvelteKitVisualEditor
     renderLinkError,
   })
 
+  const live = Boolean(client && hub)
+  const hubBase = liveEdit?.basePath?.replace(/\/+$/, '')
+  const paths =
+    hubBase && hubBase !== '/api/preview'
+      ? {socketPath: `${hubBase}/socket`, eventsPath: `${hubBase}/events`}
+      : {}
+
   return {
     handle,
     loadBar: kitBar.loadBar,
+    /**
+     * For the root `+layout.server.ts`: `export const load = (event) => ({visualEditor:
+     * visualEditor.props(event)})`. `<VisualEditor />` reads it from `page.data.visualEditor`.
+     * Reads the preview state `handle` left on `event.locals`.
+     */
+    props(event: RequestEvent): SvelteKitVisualEditorProps {
+      const sanity = (event.locals as {sanity?: SanityLocals}).sanity
+      return {
+        enabled: sanity?.previewEnabled === true,
+        basePath: kitBar.basePath,
+        ...(live ? (isRemotePreviewHub(hub?.()) ? {direct: true} : {}) : {live: false}),
+        ...(live ? paths : {}),
+      }
+    },
     openLink: kitBar.openLink,
     hubFor,
     previewHub,

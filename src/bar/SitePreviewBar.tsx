@@ -11,10 +11,8 @@ import {
   serializePerspective,
   type PreviewPerspective,
 } from '../core/perspective'
-import {type PaneSide} from '../core/protocol'
 import {useBarData, useBarPlacement} from './context'
 import {fetchCurrentUser, openStudioSignIn, useStudioSession} from './session'
-import {useDocumentPaneState} from './pane-state'
 import {PerspectiveMenu, studioPerspectiveParams, usePerspectiveSwitch} from './PerspectiveMenu'
 import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
@@ -31,14 +29,12 @@ import {
   useHostPath,
   useHostRefresh,
   useLiveStatusToasts,
-  usePaneOverlays,
-  usePaneShortcut,
   useSearchShortcut,
-  type DocumentPaneOptions,
-  type PreviewBarOptions,
+  type PreviewBarClientOptions,
   type SetOverflow,
 } from './shell'
 import {BarPositionContext} from './context'
+import {DEFAULT_VISUAL_EDITOR_TOOL, editActionFor, visualEditorToolFor} from './edit-action'
 
 const SITE_BAR_CSS = `${SHARED_BAR_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-layout {
@@ -124,14 +120,12 @@ export function SitePreviewBar({
   options,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
 }) {
   const path = useHostPath()
   const position = useContext(BarPositionContext)
   useLiveStatusToasts()
-  const visualEditorTool = options.visualEditor
-    ? (typeof options.visualEditor === 'object' && options.visualEditor.tool) || 'visual-editor'
-    : null
+  const visualEditorTool = visualEditorToolFor(options.visualEditor, data.visualEditorTool)
   const [barElement, setBarElement] = useState<HTMLElement | null>(null)
   const barWidth = useElementWidth(barElement)
   const showLabels = barWidth >= 600
@@ -169,57 +163,7 @@ export function SitePreviewBar({
   useSearchShortcut(openSearchShortcut, studioSearch)
   const searchTypes = (data.search ?? []).flatMap(({kind}) => (kind === 'route' ? [] : [kind]))
 
-  const [pageDocument, setPageDocument] = useState<{_id: string; _type: string} | null>(null)
-  useEffect(() => {
-    if (!options.documentPane || !signedIn || !studioReady || !data.pageDocuments || path === null)
-      return
-    let cancelled = false
-    fetch(`${data.basePath}/document?${new URLSearchParams({path})}`)
-      .then((response) => (response.ok ? response.json() : {document: null}))
-      .then(({document}: {document: {_id: string; _type: string} | null}) => {
-        if (!cancelled) setPageDocument(document)
-      })
-      .catch(() => {
-        if (!cancelled) setPageDocument(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [options.documentPane, signedIn, studioReady, data.pageDocuments, data.basePath, path])
-
-  const panelEnabled = Boolean(options.documentPane && options.studioConfig)
-  const paneOptions: DocumentPaneOptions =
-    typeof options.documentPane === 'object' ? options.documentPane : {}
-  const pane = useDocumentPaneState({
-    enabled: panelEnabled && signedIn,
-    pageDocument,
-    setOverflow,
-  })
-  const paneSide: PaneSide = paneOptions.side === 'right' ? 'right' : 'left'
-  const barBesidePanel = pane.open && pane.beside
-  useEffect(() => {
-    postToHost({
-      type: 'sanity-visual-editor:panel',
-      open: pane.open,
-      width: pane.open ? pane.width : 0,
-      side: paneSide,
-    })
-  }, [pane.open, pane.width, paneSide])
-  usePaneOverlays(pane.open, pane.width, paneSide, setOverflow)
-  usePaneShortcut(pane.toggle, panelEnabled && signedIn && (pane.open || pane.canOpen))
-
-  function openPanel() {
-    setOverflow('edit-button', false)
-    pane.openPane()
-  }
-
-  const editAction: 'site-pane' | 'tool-link' | null = !signedIn
-    ? null
-    : visualEditorTool
-      ? 'tool-link'
-      : panelEnabled && pane.canOpen && !pane.open
-        ? 'site-pane'
-        : null
+  const editAction = editActionFor({signedIn, tool: visualEditorTool})
 
   function closeStudioSearch() {
     setSearchOpen(false)
@@ -261,7 +205,7 @@ export function SitePreviewBar({
 
   const studioPerspective = editorParams.toString()
   editorParams.set('preview', path ?? '/')
-  const wideLayout = barWidth >= 1024 && !pane.open
+  const wideLayout = barWidth >= 1024
 
   return (
     <div
@@ -287,14 +231,7 @@ export function SitePreviewBar({
             ? 'preview-bar-card site-preview-bar preview-bar-wide'
             : 'preview-bar-card site-preview-bar'
         }
-        style={
-          barBesidePanel
-            ? {
-                width: `calc(100% - ${pane.width}px)`,
-                alignSelf: paneSide === 'right' ? 'flex-start' : 'flex-end',
-              }
-            : {width: '100%'}
-        }
+        style={{width: '100%'}}
       >
         <div className="preview-bar-layout">
           <div className="preview-bar-start">
@@ -324,57 +261,33 @@ export function SitePreviewBar({
                 path={path ?? '/'}
                 perspectiveKey={serializePerspective(perspective)}
                 studio={signedIn ? studioSharing : null}
-                toolPath={`${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? 'visual-editor'}`}
+                toolPath={`${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? DEFAULT_VISUAL_EDITOR_TOOL}`}
                 setOverflow={setOverflow}
               />
             )}
             <MoreMenu setOverflow={setOverflow} />
             {editAction && (
               <span style={{display: 'flex'}} {...overflowWhileHovered('edit-button', setOverflow)}>
-                <StudioTooltip
-                  content="Edit this page"
-                  hotkeys={editAction === 'site-pane' ? ['E'] : undefined}
-                >
-                  {editAction === 'tool-link' ? (
-                    <Button
-                      as="a"
-                      mode="default"
-                      padding={2}
-                      text="Edit"
-                      aria-label="Edit this page"
-                      href={`${data.studioPath}/${visualEditorTool}?${editorParams}`}
-                      target="_top"
-                    />
-                  ) : (
-                    <Button
-                      mode="default"
-                      padding={2}
-                      text="Edit"
-                      aria-label="Edit this page"
-                      onClick={openPanel}
-                    />
-                  )}
+                <StudioTooltip content="Edit this page">
+                  <Button
+                    as="a"
+                    mode="default"
+                    padding={2}
+                    text="Edit"
+                    aria-label="Edit this page"
+                    href={`${data.studioPath}/${visualEditorTool}?${editorParams}`}
+                    target="_top"
+                  />
                 </StudioTooltip>
               </span>
             )}
-            {session.status === 'signed-out' ? (
+            {session.status === 'signed-out' && (
               <Button
                 mode="default"
                 padding={2}
                 text={signingIn ? 'Signing in…' : 'Sign in'}
                 disabled={signingIn}
                 onClick={signIn}
-              />
-            ) : panelEnabled || visualEditorTool ? null : (
-              <Button
-                as="a"
-                mode="default"
-                padding={2}
-                text="Visual Editor"
-                aria-label="Visual Editor"
-                href={`${data.studioPath}/presentation?${editorParams}`}
-                target="_blank"
-                rel="noopener"
               />
             )}
           </div>
@@ -386,22 +299,7 @@ export function SitePreviewBar({
             load={options.studioConfig}
             studioPath={data.studioPath}
             perspective={studioPerspective}
-            onPerspectiveChange={switchPerspective}
             onSharingClient={setStudioSharing}
-            allFieldsGroup={paneOptions.allFieldsGroup !== false}
-            panel={
-              panelEnabled
-                ? {
-                    stack: pane.open ? pane.stack : [],
-                    onChange: pane.change,
-                    width: pane.width,
-                    fullHeight: pane.beside,
-                    barPosition: position,
-                    side: paneSide,
-                    resize: pane.resize,
-                  }
-                : undefined
-            }
             onReady={() => setStudioReady(true)}
             search={{
               open: studioSearch && searchOpen,
@@ -422,7 +320,7 @@ export function SitePreviewBarApp({
   position,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   position: 'top' | 'bottom'
 }) {
   return (

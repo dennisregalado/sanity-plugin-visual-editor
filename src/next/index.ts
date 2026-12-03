@@ -180,6 +180,11 @@ export type LiveTicket = {
   ticket: string
   /** The hub is remote (`remotePreviewHub`): the tab asks for direct hub URLs first. */
   direct?: boolean
+  /**
+   * Different on every server render. The tab sees a new value when a refreshed page has
+   * committed, which is when it may start the next refresh.
+   */
+  rendered?: string
 }
 
 export type NextVisualEditorOptions = PreviewBarOptions & {
@@ -253,7 +258,8 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
       const name = await requestHub()
       if (!name) return null
       const ticket = await createLiveTicket(getSecret(), name)
-      return getService()?.connect ? {ticket, direct: true} : {ticket}
+      const rendered = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`
+      return getService()?.connect ? {ticket, rendered, direct: true} : {ticket, rendered}
     },
 
     /**

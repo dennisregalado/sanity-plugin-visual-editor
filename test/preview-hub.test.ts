@@ -92,7 +92,18 @@ function fakeSanity(docs: Doc[]) {
     gate: null as Promise<void> | null,
     /** Perspective (non-raw) queries answered. */
     queries: 0,
+    /** Hold perspective queries until resolved (a slow Sanity answer). */
+    queryGate: null as Promise<void> | null,
     listenUrl: null as URL | null,
+    listen: null as ReadableStreamDefaultController<Uint8Array> | null,
+    /** A `/listen` mutation with its result: a save the mirror sees before the query API. */
+    sendMutation(doc: Doc) {
+      sanity.listen!.enqueue(
+        encoder.encode(
+          `event: mutation\ndata: ${JSON.stringify({documentId: doc._id, transition: 'update', result: doc})}\n\n`,
+        ),
+      )
+    },
     live: null as ReadableStreamDefaultController<Uint8Array> | null,
     liveId: 0,
     sendTags(tags: string[]) {
@@ -116,8 +127,10 @@ function fakeSanity(docs: Doc[]) {
       const kind = url.pathname.split('/')[3]
       if (kind === 'listen' || kind === 'live') {
         const {body, controller} = stream(init.signal)
-        if (kind === 'listen') sanity.listenUrl = url
-        else sanity.live = controller
+        if (kind === 'listen') {
+          sanity.listenUrl = url
+          sanity.listen = controller
+        } else sanity.live = controller
         return new Response(body)
       }
       const {query, params} = JSON.parse(String(init.body))
@@ -128,6 +141,7 @@ function fakeSanity(docs: Doc[]) {
         }
       } else {
         sanity.queries++
+        await sanity.queryGate
       }
       // Only published documents, so every perspective sees the same documents.
       return Response.json({result: await runGroq(sanity.docs, query, params), syncTags: ['s1']})
@@ -311,5 +325,55 @@ describe('PreviewHub', () => {
     expect(events[0]).toMatchObject({results: {}, labels: {}})
     expect(events[1].results).toEqual({[key]: [{_id: 'home', title: 'Home 3'}]})
     expect(events[1].labels).toEqual({[key]: ['getPage']})
+  })
+
+  describe('a refetch that Sanity answers after the mirror moved on', () => {
+    /** A trusted query, then a Live event whose refetch waits on `release`. */
+    async function slowRefetch() {
+      const ctx = setup()
+      await ctx.hub.query(QUERY)
+      await until(async () => (await ctx.entry()).local === 'ok')
+      let release!: () => void
+      ctx.sanity.queryGate = new Promise((resolve) => (release = resolve))
+      ctx.sanity.sendTags(['s1'])
+      await until(() => ctx.sanity.queries === 2)
+      return {...ctx, release}
+    }
+
+    test('an unsaved edit made meanwhile stays on the page', async () => {
+      const {hub, sanity, release} = await slowRefetch()
+      const response = await hub.fetch(
+        new Request('https://hub/overlay', {
+          method: 'POST',
+          body: JSON.stringify({
+            document: {_id: 'drafts.home', _type: 'page', title: 'Home typed'},
+            seq: 1,
+          }),
+        }),
+      )
+      expect(await response.json()).toEqual({applied: true})
+      await until(async () => (await hub.query<{title: string}[]>(QUERY))[0].title === 'Home typed')
+
+      release()
+      sanity.queryGate = null
+      await sleep(100)
+      expect(await hub.query(QUERY)).toEqual([{_id: 'home', title: 'Home typed'}])
+    })
+
+    test('a save /listen delivered first is not replaced by the older answer', async () => {
+      const {hub, sanity, release} = await slowRefetch()
+      // The query API still answers with the old title; /listen already has the new one.
+      sanity.sendMutation({_id: 'drafts.home', _type: 'page', title: 'Home 2'})
+      await until(async () => (await hub.query<{title: string}[]>(QUERY))[0].title === 'Home 2')
+
+      release()
+      sanity.queryGate = null
+      await sleep(100)
+      expect(await hub.query(QUERY)).toEqual([{_id: 'home', title: 'Home 2'}])
+
+      // Once the document settles, Sanity is asked again and has the final say.
+      sanity.docs = [{_id: 'home', _type: 'page', title: 'Home 2'}]
+      await until(() => sanity.queries === 3, 4_000)
+    }, 10_000)
   })
 })

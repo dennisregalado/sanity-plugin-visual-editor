@@ -243,6 +243,11 @@ describe('createNextVisualEditor', () => {
     state.cookies.set('sanity-preview-perspective', 'rABC,drafts')
     const live = await editor(true).live()
     expect(await verifyLiveTicket('s3cret', live?.ticket)).toBe('rABC,drafts')
+    // A new render stamp each time, so the tab can tell when a refreshed page has committed.
+    const again = await editor(true).live()
+    expect(live?.rendered).toBeTruthy()
+    expect(again?.rendered).not.toBe(live?.rendered)
+    expect(again?.ticket).toBe(live?.ticket)
 
     state.cookies.set('sanity-preview-perspective', 'published')
     expect(await editor(true).live()).toBeNull()
@@ -304,7 +309,20 @@ describe('createNextVisualEditor', () => {
 
   test('keeps the preview bar surface', async () => {
     const next = editor(false)
-    expect(await next.loadBar()).toMatchObject({brand: {title: 'Acme'}})
+    expect(await next.loadBar()).toMatchObject({
+      brand: {title: 'Acme'},
+      visualEditorTool: 'visual-editor',
+    })
     expect(typeof next.handlers.GET).toBe('function')
+  })
+
+  test('passes the bar config through, the Visual Editor tool included', async () => {
+    const next = createNextVisualEditor({
+      brand: {title: 'Acme'},
+      client: client as never,
+      studioPath: '/admin',
+      visualEditorTool: 'editor',
+    })
+    expect(await next.loadBar()).toMatchObject({studioPath: '/admin', visualEditorTool: 'editor'})
   })
 })

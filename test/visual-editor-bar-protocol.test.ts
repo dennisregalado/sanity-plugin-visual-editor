@@ -48,7 +48,8 @@ describe('isPreviewBarMessage', () => {
     }
   })
 
-  test('accepts the panel message with a non-negative width only', () => {
+  test('the site bar has no document pane: its pane messages are gone', () => {
+    expect(isPreviewBarMessage({type: 'sanity-visual-editor:pane'})).toBe(false)
     expect(
       isPreviewBarMessage({
         type: 'sanity-visual-editor:panel',
@@ -56,25 +57,6 @@ describe('isPreviewBarMessage', () => {
         width: 420,
         side: 'left',
       }),
-    ).toBe(true)
-    expect(
-      isPreviewBarMessage({
-        type: 'sanity-visual-editor:panel',
-        open: false,
-        width: 0,
-        side: 'right',
-      }),
-    ).toBe(true)
-    for (const data of [
-      {type: 'sanity-visual-editor:panel', open: true},
-      {type: 'sanity-visual-editor:panel', open: true, width: 420},
-      {type: 'sanity-visual-editor:panel', open: true, width: 420, side: 'top'},
-      {type: 'sanity-visual-editor:panel', open: 'yes', width: 420, side: 'left'},
-      {type: 'sanity-visual-editor:panel', open: true, width: -1, side: 'left'},
-      {type: 'sanity-visual-editor:panel', open: true, width: Number.NaN, side: 'left'},
-      {type: 'sanity-visual-editor:panel', open: true, width: '420', side: 'left'},
-    ]) {
-      expect(isPreviewBarMessage(data)).toBe(false)
-    }
+    ).toBe(false)
   })
 })

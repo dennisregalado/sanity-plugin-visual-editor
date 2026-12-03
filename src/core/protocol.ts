@@ -51,6 +51,13 @@ export function readPreviewBarPosition(search: string): PreviewBarPosition {
  */
 export type PreviewBarContext = 'site' | 'tool'
 
+/**
+ * The Visual Editor tool's default name, in its Studio URL (`/studio/visual-editor`). The Studio
+ * plugin registers it under this name unless `visualEditor({name})` renames it; the site's server
+ * config (`visualEditorTool`) and the bar fall back to the same name.
+ */
+export const DEFAULT_VISUAL_EDITOR_TOOL = 'visual-editor'
+
 export const PREVIEW_BAR_CONTEXT_PARAM = 'context'
 
 export function readPreviewBarContext(search: string): PreviewBarContext {
@@ -104,8 +111,6 @@ export type PreviewBarMessage =
   | {type: 'sanity-visual-editor:path'; path: string}
   /** Host → bar: ⌘K / Ctrl+K was pressed on the storefront page; open search. */
   | {type: 'sanity-visual-editor:search'}
-  /** Host → bar: `E` was pressed on the storefront page (not while typing); toggle the pane. */
-  | {type: 'sanity-visual-editor:pane'}
   /** Bar → host: a search result was chosen; navigate the storefront there (client-side). */
   | {type: 'sanity-visual-editor:navigate'; href: string}
   /** Bar → Visual Editor tool: open this document in the tool's pane (Edit, Create new document). */
@@ -140,11 +145,6 @@ export type PreviewBarMessage =
   | {type: 'sanity-visual-editor:studio-home'}
   /** Site framed by the Visual Editor tool → tool: its path and query, on load and navigation. */
   | {type: 'sanity-visual-editor:frame-path'; path: string}
-  /**
-   * Bar → host: the document pane opened (a full-height column `width` CSS pixels wide on `side`)
-   * or closed. The host clips the frame to that column plus the bar and reflows the page beside it.
-   */
-  | {type: 'sanity-visual-editor:panel'; open: boolean; width: number; side: PaneSide}
   /**
    * Site framed by the Visual Editor tool → tool: an element marked with `data-sanity` was clicked
    * while the inspector is on (click-to-edit, `sanity-plugin-visual-editor/host`'s overlay). Open `id` in the document pane
@@ -208,7 +208,6 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
     case 'sanity-visual-editor:refresh':
     case 'sanity-visual-editor:refreshed':
     case 'sanity-visual-editor:search':
-    case 'sanity-visual-editor:pane':
     case 'sanity-visual-editor:studio-home':
     case 'sanity-visual-editor:open-editor':
     case 'sanity-visual-editor:close-editor':
@@ -220,17 +219,6 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
       return 'href' in data && isRootRelative(data.href)
     case 'sanity-visual-editor:menu':
       return 'open' in data && typeof data.open === 'boolean'
-    case 'sanity-visual-editor:panel':
-      return (
-        'open' in data &&
-        typeof data.open === 'boolean' &&
-        'width' in data &&
-        typeof data.width === 'number' &&
-        Number.isFinite(data.width) &&
-        data.width >= 0 &&
-        'side' in data &&
-        (data.side === 'left' || data.side === 'right')
-      )
     case 'sanity-visual-editor:path':
     case 'sanity-visual-editor:frame-path':
       // Root-relative only: the bar builds its Studio links from it.

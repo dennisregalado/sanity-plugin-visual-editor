@@ -45,13 +45,13 @@ import {
   type SetOverflow,
   useSearchShortcut,
   useToolEditor,
-  type PreviewBarOptions,
+  type PreviewBarClientOptions,
   type ToolEditorState,
 } from './shell'
 
 const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
-.visual-editor-bar { border-bottom: 1px solid var(--card-border-color); container-type: inline-size; }
+.visual-editor-bar { container-type: inline-size; }
 .visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
 @container (min-width: 760px) {
   .visual-editor-bar .preview-bar-layout {
@@ -71,7 +71,7 @@ export function VisualEditorBar({
   initialPageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   initialPageDocument?: {id: string; type: string} | null
@@ -297,7 +297,7 @@ export function VisualEditorBar({
         as="nav"
         aria-label="Visual Editor"
         padding={3}
-        borderBottom={false}
+        borderBottom
         ref={setBarElement}
         className="preview-bar-card visual-editor-bar"
         style={{width: '100%'}}
@@ -317,26 +317,7 @@ export function VisualEditorBar({
                 />
               </StudioTooltip>
             </span>
-            {signedIn && studioReady && (
-              <span
-                style={{display: 'flex'}}
-                {...overflowWhileHovered('new-document-button', setOverflow)}
-              >
-                <StudioTooltip content="Create new document" disabled={newDocumentOpen}>
-                  <Button
-                    ref={setNewDocumentAnchor}
-                    mode="bleed"
-                    padding={2}
-                    icon={AddIcon}
-                    selected={newDocumentOpen}
-                    aria-label="Create new document"
-                    aria-haspopup="true"
-                    aria-expanded={newDocumentOpen}
-                    onClick={toggleNewDocument}
-                  />
-                </StudioTooltip>
-              </span>
-            )}
+            <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
             <PerspectiveMenu
               releases={data.releases}
               releasesError={data.releasesError}
@@ -375,6 +356,26 @@ export function VisualEditorBar({
               onOpenChange={(open) => setOverflow('viewport-menu', open)}
               onHoverChange={(hovered) => setOverflow('viewport', hovered)}
             />
+            {signedIn && studioReady && (
+              <span
+                style={{display: 'flex'}}
+                {...overflowWhileHovered('new-document-button', setOverflow)}
+              >
+                <StudioTooltip content="Create new document" disabled={newDocumentOpen}>
+                  <Button
+                    ref={setNewDocumentAnchor}
+                    mode="bleed"
+                    padding={2}
+                    icon={AddIcon}
+                    selected={newDocumentOpen}
+                    aria-label="Create new document"
+                    aria-haspopup="true"
+                    aria-expanded={newDocumentOpen}
+                    onClick={toggleNewDocument}
+                  />
+                </StudioTooltip>
+              </span>
+            )}
             {data.links && (
               <ShareMenu
                 sharing={data.sharing}
@@ -385,7 +386,6 @@ export function VisualEditorBar({
                 setOverflow={setOverflow}
               />
             )}
-            <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
             {editAction && (
               <span
                 style={{display: 'flex', marginLeft: 4}}
@@ -423,7 +423,6 @@ export function VisualEditorBar({
             native={native}
             studioPath={data.studioPath}
             perspective={studioPerspective}
-            onPerspectiveChange={switchPerspective}
             onSharingClient={setStudioSharing}
             newDocument={{
               open: newDocumentOpen,
@@ -431,7 +430,6 @@ export function VisualEditorBar({
               onClose: () => setNewDocumentOpen(false),
               onSelect: createDocument,
             }}
-            allFieldsGroup={true}
             onReady={() => setStudioReady(true)}
             search={{
               open: studioSearch && searchOpen,
@@ -446,14 +444,14 @@ export function VisualEditorBar({
   )
 }
 
-/** The Studio document pane's "…" menu, beside Edit. */
+/** The Studio document pane's "…" menu, beside Exit. */
 function MoreMenu({
   path,
   menu,
   setOverflow,
 }: {
   path: string | null
-  menu?: PreviewBarOptions['menu']
+  menu?: PreviewBarClientOptions['menu']
   setOverflow: SetOverflow
 }) {
   const [open, setOpen] = useState(false)
@@ -473,8 +471,8 @@ function MoreMenu({
             }}
             popover={{
               animate: true,
-              placement: 'bottom-end',
-              fallbackPlacements: ['bottom-start'],
+              placement: 'bottom-start',
+              fallbackPlacements: ['bottom-end'],
               portal: true,
               tone: 'default',
               zOffset: 3000,
@@ -516,7 +514,7 @@ export function VisualEditorBarApp({
   pageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   pageDocument?: {id: string; type: string} | null

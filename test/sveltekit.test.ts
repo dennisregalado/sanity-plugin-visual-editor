@@ -211,3 +211,20 @@ describe('createSvelteKitVisualEditor short links', () => {
     expect((await editor.handle({event: reshare.event, resolve})).status).toBe(403)
   })
 })
+
+describe('createSvelteKitVisualEditor bar config', () => {
+  test('passes the bar config through, the Visual Editor tool included', async () => {
+    const editor = createSvelteKitVisualEditor({
+      brand: {title: 'Acme'},
+      secret: SECRET,
+      studioPath: '/admin',
+      visualEditorTool: 'editor',
+    })
+    const {event} = fakeEvent('/__visual-editor', new Map([['__sanity_preview', {value: SECRET}]]))
+    await editor.handle({event, resolve})
+    expect(await editor.loadBar(event)).toMatchObject({
+      studioPath: '/admin',
+      visualEditorTool: 'editor',
+    })
+  })
+})

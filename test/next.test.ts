@@ -278,7 +278,20 @@ describe('createNextVisualEditor', () => {
 
   test('keeps the preview bar surface', async () => {
     const next = editor(false)
-    expect(await next.loadBar()).toMatchObject({brand: {title: 'Acme'}})
+    expect(await next.loadBar()).toMatchObject({
+      brand: {title: 'Acme'},
+      visualEditorTool: 'visual-editor',
+    })
     expect(typeof next.handlers.GET).toBe('function')
+  })
+
+  test('passes the bar config through, the Visual Editor tool included', async () => {
+    const next = createNextVisualEditor({
+      brand: {title: 'Acme'},
+      client: client as never,
+      studioPath: '/admin',
+      visualEditorTool: 'editor',
+    })
+    expect(await next.loadBar()).toMatchObject({studioPath: '/admin', visualEditorTool: 'editor'})
   })
 })

@@ -63,6 +63,7 @@ export const visualEditor = createSvelteKitVisualEditor({
   client: serverClient,
   brand: {title: 'My Store'},
   studioPath: '/studio',
+  // visualEditorTool: 'editor', // only if `visualEditor({name: 'editor'})` renamed the tool
   pageDocuments: MAIN_DOCUMENTS,
   search: {routes, types},
   links: {store: () => kvStore(env.PREVIEW_LINKS)},
@@ -81,7 +82,44 @@ import {visualEditor} from '$lib/server/visual-editor'
 export const handle = sequence(handleSanity, visualEditor.handle)
 ```
 
-### 4. Storefront Layout (`src/routes/+layout.svelte`)
+### 4. Preview Bar Page (`src/routes/__visual-editor/`)
+
+The bar's own page, which the storefront frames over itself in draft mode. Its data carries the server config (Studio path, Visual Editor tool, releases, …), so the page passes nothing else.
+
+```ts
+// src/routes/__visual-editor/+page.server.ts
+import {visualEditor} from '$lib/server/visual-editor'
+
+export const load = visualEditor.loadBar
+```
+
+```svelte
+<!-- src/routes/__visual-editor/+page.svelte -->
+<script lang="ts">
+  let {data} = $props()
+  let element: HTMLDivElement
+
+  // Remounts when `data` changes, as Next.js's `PreviewBarFrame` does.
+  $effect(() => {
+    const barData = data
+    let cancelled = false
+    let unmount: (() => void) | undefined
+    import('sanity-plugin-visual-editor/bar').then(({mountPreviewBar}) => {
+      if (!cancelled) unmount = mountPreviewBar(element, barData)
+    })
+    return () => {
+      cancelled = true
+      unmount?.()
+    }
+  })
+</script>
+
+<div bind:this={element} style="height: 100%"></div>
+```
+
+The frame is transparent, so keep site chrome (headers, footers) out of this route's layout, for example with a route group.
+
+### 5. Storefront Layout (`src/routes/+layout.svelte`)
 
 ```svelte
 <script lang="ts">
@@ -112,7 +150,7 @@ export const handle = sequence(handleSanity, visualEditor.handle)
 </script>
 ```
 
-### 5. Click-to-Edit Annotations
+### 6. Click-to-Edit Annotations
 
 ```svelte
 <script lang="ts">
@@ -128,7 +166,7 @@ export const handle = sequence(handleSanity, visualEditor.handle)
 </section>
 ```
 
-### 6. Cloudflare Realtime Preview Hub Worker (`workers/preview-hub/src/index.ts`)
+### 7. Cloudflare Realtime Preview Hub Worker (`workers/preview-hub/src/index.ts`)
 
 ```ts
 export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
@@ -168,6 +206,7 @@ const env = () => getCloudflareContext().env
 export const visualEditor = createNextVisualEditor({
   client: client.withConfig({token}),
   brand: {title: 'My Store'},
+  // visualEditorTool: 'editor', // only if `visualEditor({name: 'editor'})` renamed the tool
   pageDocuments: MAIN_DOCUMENTS, // the Studio's `resolve.mainDocuments`
   links: {store: () => kvStore(env().PREVIEW_LINKS)},
   secret: () => process.env.VISUAL_EDITOR_SECRET ?? '', // any long random string
@@ -182,7 +221,7 @@ export const visualEditor = createNextVisualEditor({
 export const {GET, POST} = visualEditor.handlers
 // app/%5F_visual-editor/open/[code]/route.ts
 export const GET = visualEditor.openLink
-// app/%5F_visual-editor/page.tsx
+// app/%5F_visual-editor/page.tsx: the data carries the server config, so no options are needed
 export default async function Page() {
   return <PreviewBarFrame data={await visualEditor.loadBar()} />
 }
@@ -256,7 +295,7 @@ export default {
 
 ### 7. The hub Worker and bindings
 
-Deploy the hub Worker from step 6 of the SvelteKit guide (`export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'`, with a `PREVIEW_HUB` Durable Object binding, a `CF_VERSION_METADATA` version-metadata binding, `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_API_VERSION` vars and a `SANITY_API_READ_TOKEN` secret). Deploy it **before** the site: the site binds it as a service (`"services": [{"binding": "PREVIEW_HUB", "service": "<hub worker>"}]`), and add the `VISUAL_EDITOR_SECRET` secret to the site.
+Deploy the hub Worker from step 7 of the SvelteKit guide (`export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'`, with a `PREVIEW_HUB` Durable Object binding, a `CF_VERSION_METADATA` version-metadata binding, `SANITY_PROJECT_ID`, `SANITY_DATASET`, `SANITY_API_VERSION` vars and a `SANITY_API_READ_TOKEN` secret). Deploy it **before** the site: the site binds it as a service (`"services": [{"binding": "PREVIEW_HUB", "service": "<hub worker>"}]`), and add the `VISUAL_EDITOR_SECRET` secret to the site.
 
 For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.jsonc'})` in `next.config.ts` with a config holding the same service binding, and run the hub with `wrangler dev` alongside. `next dev` can't upgrade WebSockets, so tabs long-poll (`/api/preview/events`) and the Studio sends edits as POSTs. Both fall back automatically.
 

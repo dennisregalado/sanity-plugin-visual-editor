@@ -45,7 +45,7 @@ import {
   type SetOverflow,
   useSearchShortcut,
   useToolEditor,
-  type PreviewBarOptions,
+  type PreviewBarClientOptions,
   type ToolEditorState,
 } from './shell'
 
@@ -71,7 +71,7 @@ export function VisualEditorBar({
   initialPageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   initialPageDocument?: {id: string; type: string} | null
@@ -423,7 +423,6 @@ export function VisualEditorBar({
             native={native}
             studioPath={data.studioPath}
             perspective={studioPerspective}
-            onPerspectiveChange={switchPerspective}
             onSharingClient={setStudioSharing}
             newDocument={{
               open: newDocumentOpen,
@@ -431,7 +430,6 @@ export function VisualEditorBar({
               onClose: () => setNewDocumentOpen(false),
               onSelect: createDocument,
             }}
-            allFieldsGroup={true}
             onReady={() => setStudioReady(true)}
             search={{
               open: studioSearch && searchOpen,
@@ -453,7 +451,7 @@ function MoreMenu({
   setOverflow,
 }: {
   path: string | null
-  menu?: PreviewBarOptions['menu']
+  menu?: PreviewBarClientOptions['menu']
   setOverflow: SetOverflow
 }) {
   const [open, setOpen] = useState(false)
@@ -516,7 +514,7 @@ export function VisualEditorBarApp({
   pageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   pageDocument?: {id: string; type: string} | null

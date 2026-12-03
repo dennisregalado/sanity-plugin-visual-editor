@@ -47,6 +47,7 @@ import {findPageDocumentRule, type PageDocumentRule} from '../core/page-document
 import {sameOriginPath} from '../core/paths'
 import {
   isPreviewBarMessage,
+  DEFAULT_VISUAL_EDITOR_TOOL,
   PREVIEW_BAR_FRAME_NAME,
   PREVIEW_BAR_HEIGHT,
   PREVIEW_BAR_ROUTE,
@@ -391,6 +392,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // The bar's data, from the Studio: it renders with the tool.
   const barData = useStudioBarData({
     barPath,
+    visualEditorTool: tool.name || DEFAULT_VISUAL_EDITOR_TOOL,
     links: options.links ?? true,
     searchTypes: options.searchTypes,
   })

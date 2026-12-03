@@ -8,7 +8,10 @@
  * against the installed `sanity` export; re-check the rest when bumping `sanity`.
  */
 
-/** Same cookie the Studio's Presentation tool sets through `/preview/enable`. */
+/**
+ * The perspective cookie Sanity's preview tooling reads (`next-sanity`, Presentation). Here the
+ * bar's perspective endpoint and short links set it.
+ */
 export const PERSPECTIVE_COOKIE = 'sanity-preview-perspective'
 
 export const PUBLISHED = 'published'

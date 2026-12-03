@@ -52,7 +52,8 @@ vi.mock('next/navigation', () => ({
 }))
 
 const {createNextPreviewBar, createNextVisualEditor} = await import('../src/next')
-const {verifyLiveTicket} = await import('../src/server/preview-hub')
+const {verifyLiveTicket, remotePreviewHub} = await import('../src/server/preview-hub')
+const {verifyHubToken} = await import('../src/core/hub-auth')
 
 const client = {
   withConfig: () => client,
@@ -274,6 +275,36 @@ describe('createNextVisualEditor', () => {
     state.draft = false
     const closed = await next.routes.GET(new Request('https://shop.example/api/preview/hub/stats'))
     expect(closed.status).toBe(403)
+  })
+
+  test('a remote hub (Vercel, Netlify): direct tickets, and the socket route hands out hub URLs', async () => {
+    const remote = remotePreviewHub({
+      url: 'https://hub.example',
+      secret: 'hub',
+      fetch: vi.fn() as never,
+    })
+    const next = createNextVisualEditor({
+      brand: {title: 'Acme'},
+      client: client as never,
+      secret: 's3cret',
+      hub: () => remote,
+    })
+    state.cookies.set('sanity-preview-perspective', 'rABC,drafts')
+    const live = await next.live()
+    expect(live?.direct).toBe(true)
+    const response = await next.routes.GET(
+      new Request(
+        `https://shop.example/api/preview/socket?ticket=${encodeURIComponent(live!.ticket)}`,
+      ),
+    )
+    expect(response.status).toBe(200)
+    const info = await response.json()
+    expect(await verifyHubToken('hub', new URL(info.socket).searchParams.get('token'))).toEqual({
+      perspective: 'rABC,drafts',
+      liveEdit: false,
+    })
+    // A service binding has no direct URLs.
+    expect((await editor(true).live())?.direct).toBeUndefined()
   })
 
   test('keeps the preview bar surface', async () => {

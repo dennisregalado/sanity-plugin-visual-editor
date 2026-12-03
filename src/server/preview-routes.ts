@@ -2,7 +2,8 @@
  * The realtime preview hub's site routes (`/api/preview/*`), framework-neutral: a web `Request`
  * in, a web `Response` out, or `null` for a path that isn't one of them.
  *
- * - `GET  socket`            tab → hub invalidations over a WebSocket (`101`)
+ * - `GET  socket`            tab → hub invalidations over a WebSocket (`101`); a plain GET gets
+ *                            direct hub URLs when the hub is remote (`remotePreviewHub`)
  * - `GET  events`            the same as a long poll, where a socket can't open
  * - `GET  hub/stats|bench`   debug output of the tab's hub
  * - `POST live-edit/session` trades a Studio preview secret for the live-edit cookie
@@ -21,6 +22,7 @@ import {
   LIVE_EDIT_COOKIE,
   LIVE_EDIT_PATH,
   LIVE_EDIT_TTL_S,
+  type PreviewHub,
   type PreviewHubFetcher,
   verifyLiveEditToken,
   verifyLiveTicket,
@@ -37,7 +39,10 @@ export type PreviewRoutesOptions = {
    * turns the routes off (refused, not errors).
    */
   secret: string | (() => string)
-  /** The hub Worker's service binding (`() => env.PREVIEW_HUB`); `undefined` turns the routes off. */
+  /**
+   * The hub: a service binding (`() => env.PREVIEW_HUB`), or `remotePreviewHub()` off Cloudflare.
+   * `undefined` turns the routes off.
+   */
   hub: () => PreviewHubFetcher | undefined
   /**
    * A server Sanity client with a read token, to check the Studio's preview secret when a
@@ -113,19 +118,29 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
 
     if (route === 'socket' || route === 'live-edit/socket') {
       if (method !== 'GET') return null
-      if (!isUpgrade(request)) return text('Expected a WebSocket', 426)
-      if (route === 'live-edit/socket') {
+      // A plain GET asks how to connect: a remote hub (`remotePreviewHub`) answers with URLs the
+      // browser opens on the hub itself; a service binding answers 426, and the browser upgrades.
+      const upgrade = isUpgrade(request)
+      const edits = route === 'live-edit/socket'
+      let hub: PreviewHub | null
+      if (edits) {
         if (!(await editor(request))) return text('No live-edit session', 401)
-        const hub = hubFor('drafts')
-        return hub ? hub.editSocket() : text('No preview hub', 503)
+        hub = hubFor('drafts')
+        if (!hub) return text('No preview hub', 503)
+      } else {
+        const name = await tabHub(request, url)
+        if (!name) return text('Preview mode only', 403)
+        hub = hubFor(name)
+        // 204: nothing to follow (no hub binding). The tab stops trying.
+        if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
       }
-      const name = await tabHub(request, url)
-      if (!name) return text('Preview mode only', 403)
-      const hub = hubFor(name)
-      // 204: nothing to follow (no hub binding). The tab stops trying.
-      return hub
-        ? hub.socket(cursorSearch(url))
-        : new Response(null, {status: 204, headers: NO_STORE})
+      if (!upgrade) {
+        const connect = await hub.connect({liveEdit: edits})
+        return connect
+          ? Response.json(connect, {headers: NO_STORE})
+          : text('Expected a WebSocket', 426)
+      }
+      return edits ? hub.editSocket() : hub.socket(cursorSearch(url))
     }
 
     if (route === 'events' && method === 'GET') {

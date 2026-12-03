@@ -329,6 +329,7 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
     socketPath,
     eventsPath,
     onStatus,
+    direct,
     ...hostOptions
   } = options
   const frame = isPreviewBarFrame()
@@ -349,6 +350,7 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
           {
             socketPath,
             eventsPath,
+            direct,
             onStatus(status) {
               host.setLiveStatus(status)
               onStatus?.(status)

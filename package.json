@@ -1,7 +1,7 @@
 {
   "name": "sanity-plugin-visual-editor",
   "version": "1.4.0",
-  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit and Next.js.",
+  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit, Next.js, and React Router / Hydrogen.",
   "keywords": [
     "sanity",
     "preview",
@@ -9,7 +9,9 @@
     "visual-editing",
     "content-releases",
     "sveltekit",
-    "nextjs"
+    "nextjs",
+    "react-router",
+    "hydrogen"
   ],
   "homepage": "https://github.com/dennisregalado/sanity-plugin-visual-editor#readme",
   "bugs": {
@@ -44,6 +46,11 @@
       "source": "./src/sveltekit/index.ts",
       "default": "./dist/sveltekit.js"
     },
+    "./sveltekit/client": {
+      "types": "./dist/svelte/index.d.ts",
+      "svelte": "./dist/svelte/index.js",
+      "default": "./dist/svelte/index.js"
+    },
     "./next": {
       "source": "./src/next/index.ts",
       "default": "./dist/next.js"
@@ -51,6 +58,14 @@
     "./next/client": {
       "source": "./src/next/client.tsx",
       "default": "./dist/next-client.js"
+    },
+    "./react-router": {
+      "source": "./src/react-router/index.ts",
+      "default": "./dist/react-router.js"
+    },
+    "./react-router/client": {
+      "source": "./src/react-router/client.tsx",
+      "default": "./dist/react-router-client.js"
     },
     "./studio": {
       "source": "./src/studio/index.ts",
@@ -69,7 +84,7 @@
     "TESTING.md"
   ],
   "scripts": {
-    "build": "pkg-utils build --strict --check --clean",
+    "build": "pkg-utils build --strict --clean && node scripts/copy-svelte.mjs && pkg-utils --strict",
     "example": "vite examples/click-to-edit",
     "format": "prettier --write --cache --ignore-unknown .",
     "lint": "prettier --check . && tsc --noEmit",
@@ -89,6 +104,7 @@
     "@sanity/client": "^8.15.1",
     "@sanity/pkg-utils": "^13.0.18",
     "@sveltejs/kit": "^3.2.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "history": "^5.3.0",
@@ -97,8 +113,10 @@
     "prettier-plugin-packagejson": "^3.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-router": "^7.18.7",
     "sanity": "^6.23.0",
     "styled-components": "^6.6.0",
+    "svelte": "^5.60.1",
     "typescript": "~6.0.3",
     "vitest": "^5.1.0"
   },
@@ -110,8 +128,10 @@
     "next": "^15 || ^16",
     "react": "^18 || ^19",
     "react-dom": "^18 || ^19",
+    "react-router": "^7 || ^8",
     "sanity": "^6",
-    "styled-components": "^6.1"
+    "styled-components": "^6.1",
+    "svelte": "^5"
   },
   "peerDependenciesMeta": {
     "@portabletext/editor": {
@@ -123,13 +143,19 @@
     "groq-js": {
       "optional": true
     },
+    "history": {
+      "optional": true
+    },
     "next": {
+      "optional": true
+    },
+    "react-router": {
       "optional": true
     },
     "sanity": {
       "optional": true
     },
-    "history": {
+    "svelte": {
       "optional": true
     }
   },
@@ -143,8 +169,15 @@
       "./host": "./dist/host.js",
       "./server": "./dist/server.js",
       "./sveltekit": "./dist/sveltekit.js",
+      "./sveltekit/client": {
+        "types": "./dist/svelte/index.d.ts",
+        "svelte": "./dist/svelte/index.js",
+        "default": "./dist/svelte/index.js"
+      },
       "./next": "./dist/next.js",
       "./next/client": "./dist/next-client.js",
+      "./react-router": "./dist/react-router.js",
+      "./react-router/client": "./dist/react-router-client.js",
       "./studio": "./dist/studio.js",
       "./cloudflare": "./dist/cloudflare.js",
       "./package.json": "./package.json"

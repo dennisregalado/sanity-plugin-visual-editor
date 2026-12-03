@@ -8,8 +8,6 @@
 import {usePathname, useRouter} from 'next/navigation'
 import {useEffect, useRef, useState, useTransition} from 'react'
 
-import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
-import type {PreviewBarClientOptions} from '../bar/shell'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
@@ -59,6 +57,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
 
   // The ticket changes hourly (and with the perspective); the socket only moves with its hub.
   const hub = ticketHub(live?.ticket)
+  const direct = live?.direct === true
   const ticket = useRef(live?.ticket)
   ticket.current = live?.ticket
 
@@ -71,6 +70,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       if (cancelled) return
       stop = subscribePreviewEvents(refresh, {
         params,
+        direct,
         onStatus: (status) => host.setLiveStatus(status),
       })
     })
@@ -78,7 +78,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       cancelled = true
       stop?.()
     }
-  }, [host, hub, refresh])
+  }, [host, hub, direct, refresh])
 
   useEffect(() => {
     const frame = isPreviewBarFrame()
@@ -110,57 +110,4 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
   return null
 }
 
-type BarModule = typeof import('../bar')
-
-/**
- * Mounts a React root from the lazily loaded bar module into this component's element. The
- * cancellation check runs before mounting, so React's development double-run of effects never
- * mounts two roots on one element.
- */
-function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void, deps: unknown[]) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    let unmount: (() => void) | undefined
-    let cancelled = false
-    import('../bar').then((bar) => {
-      if (!cancelled) unmount = mount(bar, element)
-    })
-    return () => {
-      cancelled = true
-      unmount?.()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
-  return ref
-}
-
-/**
- * The bar itself, for `app/__visual-editor/page.tsx`. `data` carries the server config (the Studio
- * path, the Visual Editor tool's name, …), so most sites pass nothing else. `options` are the
- * bar's client options (`mountPreviewBar`); functions such as `studioConfig` can't cross from a
- * Server Component, so pass those from a client component that renders this one.
- */
-export function PreviewBarFrame({
-  data,
-  options,
-}: {
-  data: PreviewBarData
-  options?: PreviewBarClientOptions
-}) {
-  const ref = useMounted(
-    ({mountPreviewBar}, element) => mountPreviewBar(element, data, options),
-    [data, options],
-  )
-  return <div ref={ref} style={{height: '100%'}} />
-}
-
-/** The expired-link page, for `/p/[code]` and its `not-found.tsx`. */
-export function PreviewLinkErrorFrame(props: PreviewLinkErrorData) {
-  const ref = useMounted(
-    ({mountPreviewLinkError}, element) => mountPreviewLinkError(element, props),
-    [props.expired, props.brand, props.studioPath],
-  )
-  return <div ref={ref} />
-}
+export {PreviewBarFrame, PreviewLinkErrorFrame} from '../react/frames'

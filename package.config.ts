@@ -8,6 +8,8 @@ const entries = {
   './sveltekit': 'sveltekit/index',
   './next': 'next/index',
   './next/client': 'next/client',
+  './react-router': 'react-router/index',
+  './react-router/client': 'react-router/client',
   './studio': 'studio/index',
   './cloudflare': 'cloudflare/index',
 }
@@ -18,7 +20,7 @@ export default defineConfig({
   exports: Object.fromEntries(
     Object.entries(entries).map(([subpath, source]) => {
       const out = subpath === '.' ? 'index' : subpath.slice(2).replace('/', '-')
-      const ext = source === 'next/client' ? 'tsx' : 'ts'
+      const ext = source.endsWith('/client') ? 'tsx' : 'ts'
       return [
         subpath,
         {source: `./src/${source}.${ext}`, import: `./dist/${out}.js`, default: `./dist/${out}.js`},
@@ -32,6 +34,7 @@ export default defineConfig({
     neverBundle: [
       /^@sveltejs\/kit(\/.*)?$/,
       /^next(\/.*)?$/,
+      /^react-router(\/.*)?$/,
       /^sanity(\/.*)?$/,
       /^history$/,
       /^cloudflare:/,

@@ -9,6 +9,7 @@ import {
   bindBarHost,
   type BarHost,
   type DocumentPaneOptions,
+  type PreviewBarClientOptions,
   type PreviewBarOptions,
   type StudioConfigLoader,
   type ToolEditorState,
@@ -16,7 +17,7 @@ import {
 
 export type {StudioConfigLoader}
 export type {PreviewBarData}
-export type {PreviewBarOptions, DocumentPaneOptions, BarHost}
+export type {PreviewBarClientOptions, PreviewBarOptions, DocumentPaneOptions, BarHost}
 
 /**
  * The bar rendered natively inside a running Studio, for the Visual Editor tool
@@ -34,7 +35,7 @@ export function PreviewBarView({
   data: PreviewBarData
   host: BarHost
   sanity: unknown
-  options?: PreviewBarOptions
+  options?: PreviewBarClientOptions
   editorState?: ToolEditorState
   pageDocument?: {id: string; type: string} | null
 }) {
@@ -54,7 +55,7 @@ export function PreviewBarView({
 export function mountPreviewBar(
   element: HTMLElement,
   data: PreviewBarData,
-  options: PreviewBarOptions = {},
+  options: PreviewBarClientOptions = {},
 ) {
   injectStudioDocumentCss(element.ownerDocument, {transparent: true})
   const stopReordering = keepStyledComponentsLast(element.ownerDocument)

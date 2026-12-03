@@ -62,6 +62,17 @@ describe('loadBar', () => {
     expect(data?.releases.map((r) => r._id)).toEqual(['_.releases.rSpring'])
   })
 
+  test('the Visual Editor tool: visual-editor by default, renamed, or off', async () => {
+    expect((await createPreviewBar({brand}).loadBar(ctx()))?.visualEditorTool).toBe('visual-editor')
+    expect(
+      (await createPreviewBar({brand, visualEditorTool: 'editor'}).loadBar(ctx()))
+        ?.visualEditorTool,
+    ).toBe('editor')
+    expect(
+      (await createPreviewBar({brand, visualEditorTool: false}).loadBar(ctx()))?.visualEditorTool,
+    ).toBeNull()
+  })
+
   test('the project ID comes from the client, unless set', async () => {
     const withConfig = {...(fakeClient() as object), config: () => ({projectId: 'p1'})}
     const context = ctx({}, {client: withConfig as unknown as PreviewContext['client']})

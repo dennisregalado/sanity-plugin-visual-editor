@@ -21,13 +21,20 @@ import {perspectiveStack, type ReleaseDocument, serializePerspective} from '../c
 export type StudioBarDataOptions = {
   /** The bar's route on the site (its share, perspective, search and resolve endpoints). */
   barPath: string
+  /** This tool's name, as the Studio registered it. */
+  visualEditorTool: string
   /** The site serves short preview links (`links` in `createPreviewBar`). */
   links: boolean
   /** Document types the Studio search opens filtered to (default: all), as the site's `search`. */
   searchTypes?: string[]
 }
 
-export function useStudioBarData({barPath, links, searchTypes}: StudioBarDataOptions) {
+export function useStudioBarData({
+  barPath,
+  visualEditorTool,
+  links,
+  searchTypes,
+}: StudioBarDataOptions) {
   const workspace = useWorkspace()
   const project = useProject()
   const schema = useSchema()
@@ -70,6 +77,7 @@ export function useStudioBarData({barPath, links, searchTypes}: StudioBarDataOpt
         project: project?.displayName,
       },
       studioPath: workspace.basePath || '/',
+      visualEditorTool,
       projectId: workspace.projectId,
       basePath: barPath,
       releases: releaseList,
@@ -87,6 +95,17 @@ export function useStudioBarData({barPath, links, searchTypes}: StudioBarDataOpt
     }),
     // `perspective` only seeds the bar, and `searchTypes` is compared by value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [workspace, project, releaseList, releasesError, sharing, links, barPath, schema, searchKey],
+    [
+      workspace,
+      project,
+      releaseList,
+      releasesError,
+      sharing,
+      links,
+      barPath,
+      visualEditorTool,
+      schema,
+      searchKey,
+    ],
   )
 }

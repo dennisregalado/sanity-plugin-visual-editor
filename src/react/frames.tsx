@@ -5,6 +5,7 @@
  */
 import {useEffect, useRef} from 'react'
 
+import type {PreviewBarClientOptions} from '../bar/shell'
 import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
 
 type BarModule = typeof import('../bar')
@@ -33,9 +34,23 @@ function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void,
   return ref
 }
 
-/** The bar itself, for the bar's route (`/__visual-editor`). */
-export function PreviewBarFrame({data}: {data: PreviewBarData}) {
-  const ref = useMounted(({mountPreviewBar}, element) => mountPreviewBar(element, data), [data])
+/**
+ * The bar itself, for the bar's route (`/__visual-editor`). `data` carries the server config (the
+ * Studio path, the Visual Editor tool's name, …), so most sites pass nothing else. `options` are
+ * the bar's client options (`mountPreviewBar`); functions such as `studioConfig` can't cross from a
+ * Server Component, so pass those from a client component that renders this one.
+ */
+export function PreviewBarFrame({
+  data,
+  options,
+}: {
+  data: PreviewBarData
+  options?: PreviewBarClientOptions
+}) {
+  const ref = useMounted(
+    ({mountPreviewBar}, element) => mountPreviewBar(element, data, options),
+    [data, options],
+  )
   return <div ref={ref} style={{height: '100%'}} />
 }
 

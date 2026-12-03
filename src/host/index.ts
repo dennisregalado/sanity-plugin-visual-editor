@@ -8,10 +8,7 @@
  * frame's viewport never changes and its popovers position once, with no relayout. The wrapper is a
  * manual popover, so it sits in the top layer above every stacking context.
  *
- * With the document pane open the wrapper grows to the full viewport and a `clip-path` cuts it to
- * an L: the pane's full-height column (on the left or right) plus the bar, which narrows to sit
- * beside it. Clipped-out areas take no pointer events, so the rest of the page stays clickable,
- * and the page gets padding on the pane's side so its content reflows beside the pane.
+ * The site bar has no document pane: that's the Visual Editor tool's alone.
  *
  * Click-to-edit (`overlay.ts`) runs only in the Visual Editor tool's frame (`mountPreviewBarFrame`),
  * not on the site.
@@ -23,9 +20,7 @@ import {
   PREVIEW_BAR_HEIGHT,
   PREVIEW_BAR_ROUTE,
   PREVIEW_BAR_POSITION_PARAM,
-  PREVIEW_PANEL_MIN_PAGE_WIDTH,
   STUDIO_PREVIEW_PARAM,
-  type PaneSide,
   type PreviewBarMessage,
   type PreviewBarPosition,
 } from '../core/protocol'
@@ -71,13 +66,6 @@ export function isTopWindow() {
   return typeof window !== 'undefined' && window.self === window.top
 }
 
-function isEditable(target: EventTarget | null) {
-  const element = target as HTMLElement | null
-  return Boolean(
-    element?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'),
-  )
-}
-
 function editMessage(node: SanityNode): PreviewBarMessage {
   return {type: 'sanity-visual-editor:edit', id: node.id, documentType: node.type, path: node.path}
 }
@@ -91,29 +79,6 @@ function barHeight(position: PreviewBarPosition) {
   return `(${PREVIEW_BAR_HEIGHT}px + env(safe-area-inset-${position}, 0px))`
 }
 
-/**
- * The frame's clip while the pane is open: the union of the pane's full-height column (`side`) and
- * the bar's full-width strip (`position`), as a polygon in the wrapper's coordinates.
- */
-export function panelClipPath(
-  side: PaneSide,
-  position: PreviewBarPosition,
-  width: number,
-  barHeightCss: string,
-) {
-  const inner = side === 'right' ? `calc(100% - ${width}px)` : `${width}px`
-  const strip = position === 'bottom' ? `calc(100% - ${barHeightCss})` : `calc${barHeightCss}`
-  const points =
-    position === 'bottom'
-      ? side === 'right'
-        ? [`0 ${strip}`, `${inner} ${strip}`, `${inner} 0`, '100% 0', '100% 100%', '0 100%']
-        : ['0 0', `${inner} 0`, `${inner} ${strip}`, `100% ${strip}`, '100% 100%', '0 100%']
-      : side === 'right'
-        ? ['0 0', '100% 0', '100% 100%', `${inner} 100%`, `${inner} ${strip}`, `0 ${strip}`]
-        : ['0 0', '100% 0', `100% ${strip}`, `${inner} ${strip}`, `${inner} 100%`, '0 100%']
-  return `polygon(${points.join(', ')})`
-}
-
 export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarHost {
   const basePath = options.basePath ?? PREVIEW_BAR_ROUTE
   const position: PreviewBarPosition = options.position === 'top' ? 'top' : 'bottom'
@@ -124,10 +89,6 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   let liveStatus: PreviewLiveStatus | null = null
   /** An overlay (menu, tooltip, dialog) is open: the whole frame shows and takes clicks. */
   let overlayOpen = false
-  /** The document pane's width, or 0 while it's closed. */
-  let panelWidth = 0
-  /** Which edge the pane sits on. */
-  let panelSide: 'left' | 'right' = 'left'
 
   const wrapper = document.createElement('div')
   wrapper.setAttribute('popover', 'manual')
@@ -175,18 +136,9 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   const root = document.documentElement
   root.style.setProperty(`padding-${position}`, `${PREVIEW_BAR_HEIGHT}px`)
 
-  /** Clipping for the current overlay and pane state. */
+  /** Clipping for the current overlay state. */
   function layout() {
-    const panel = panelWidth > 0
-    wrapper.style.height = panel ? '100dvh' : `calc${BAR_HEIGHT}`
     wrapper.style.overflow = overlayOpen ? 'visible' : 'hidden'
-    wrapper.style.clipPath =
-      panel && !overlayOpen ? panelClipPath(panelSide, position, panelWidth, BAR_HEIGHT) : ''
-    root.style.removeProperty('padding-left')
-    root.style.removeProperty('padding-right')
-    if (panel && window.innerWidth - panelWidth >= PREVIEW_PANEL_MIN_PAGE_WIDTH) {
-      root.style.setProperty(`padding-${panelSide}`, `${panelWidth}px`)
-    }
   }
 
   function post(message: PreviewBarMessage) {
@@ -214,11 +166,6 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
         overlayOpen = event.data.open
         layout()
         break
-      case 'sanity-visual-editor:panel':
-        panelWidth = event.data.open ? Math.min(event.data.width, window.innerWidth) : 0
-        panelSide = event.data.side
-        layout()
-        break
       case 'sanity-visual-editor:navigate':
         void options.navigate(event.data.href)
         break
@@ -230,38 +177,23 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
     }
   }
 
-  // ⌘K / Ctrl+K on the page opens the bar's search, like the Studio's shortcut; `E` (not while
-  // typing) toggles the document pane, when the bar has one.
+  // ⌘K / Ctrl+K on the page opens the bar's search, like the Studio's shortcut.
   function onKeyDown(event: KeyboardEvent) {
-    const key = event.key.toLowerCase()
-    if ((event.metaKey || event.ctrlKey) && key === 'k') {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault()
       post({type: 'sanity-visual-editor:search'})
-      return
     }
-    if (key !== 'e' || event.metaKey || event.ctrlKey || event.altKey) return
-    if (event.repeat || event.isComposing || event.defaultPrevented || isEditable(event.target))
-      return
-    post({type: 'sanity-visual-editor:pane'})
-  }
-
-  function onResize() {
-    if (panelWidth > 0) layout()
   }
 
   window.addEventListener('message', onMessage)
   window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('resize', onResize)
 
   function destroy() {
     if (destroyed) return
     destroyed = true
     window.removeEventListener('message', onMessage)
     window.removeEventListener('keydown', onKeyDown)
-    window.removeEventListener('resize', onResize)
     root.style.removeProperty(`padding-${position}`)
-    root.style.removeProperty('padding-left')
-    root.style.removeProperty('padding-right')
     wrapper.remove()
   }
 

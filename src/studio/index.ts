@@ -18,6 +18,7 @@ import type {
   DocumentLocationsState,
   DocumentResolver,
 } from 'sanity/presentation'
+import {DEFAULT_VISUAL_EDITOR_TOOL} from '../core/protocol'
 import {liveEditPlugin, type LiveEditOptions} from './live-edit'
 import {locationsInput} from './locations'
 import {VisualEditorTool, type VisualEditorToolOptions} from './VisualEditorTool'
@@ -66,7 +67,7 @@ function navbarFor(toolName: string) {
 
 export const visualEditor = definePlugin<VisualEditorToolOptions | void>((options) => {
   const settings = options ?? {}
-  const toolName = settings.name ?? 'visual-editor'
+  const toolName = settings.name ?? DEFAULT_VISUAL_EDITOR_TOOL
   const locations = settings.resolve?.locations
   const liveEdit = settings.liveEdit ?? true
   return {

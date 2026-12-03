@@ -35,7 +35,7 @@ import {
   usePaneShortcut,
   useSearchShortcut,
   type DocumentPaneOptions,
-  type PreviewBarOptions,
+  type PreviewBarClientOptions,
   type SetOverflow,
 } from './shell'
 import {BarPositionContext} from './context'
@@ -125,12 +125,12 @@ export function SitePreviewBar({
   options,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
 }) {
   const path = useHostPath()
   const position = useContext(BarPositionContext)
   useLiveStatusToasts()
-  const visualEditorTool = visualEditorToolFor(options.visualEditor)
+  const visualEditorTool = visualEditorToolFor(options.visualEditor, data.visualEditorTool)
   const [barElement, setBarElement] = useState<HTMLElement | null>(null)
   const barWidth = useElementWidth(barElement)
   const showLabels = barWidth >= 600
@@ -215,6 +215,7 @@ export function SitePreviewBar({
   const editAction = editActionFor({
     signedIn,
     visualEditor: options.visualEditor,
+    tool: visualEditorTool,
     panelEnabled,
     paneCanOpen: pane.canOpen,
     paneOpen: pane.open,
@@ -410,7 +411,7 @@ export function SitePreviewBarApp({
   position,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   position: 'top' | 'bottom'
 }) {
   return (

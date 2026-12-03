@@ -35,12 +35,18 @@ import {
   previewLinkKey,
 } from '../core/preview-links'
 import {findPageDocumentRule, type PageDocumentRule} from '../core/page-documents'
-import {PREVIEW_BAR_ROUTE} from '../core/protocol'
+import {DEFAULT_VISUAL_EDITOR_TOOL, PREVIEW_BAR_ROUTE} from '../core/protocol'
 
 export type PreviewBarOptions = {
   brand: PreviewBarBrand
   /** Where the embedded Studio lives. Default `/studio`. */
   studioPath?: string
+  /**
+   * The Visual Editor tool the bar's Edit button opens: its name in the Studio, as
+   * `visualEditor({name})` set it. Default `visual-editor`; `false` for no Edit link. Set here, it
+   * reaches the bar on every framework; the bar's client `visualEditor` option still overrides it.
+   */
+  visualEditorTool?: string | false
   /** The Sanity project ID for the workspace menu's links. Default: the client's `projectId`. */
   projectId?: string
   /** The bar's route. Default `/__visual-editor`. */
@@ -52,7 +58,10 @@ export type PreviewBarOptions = {
   pageDocuments?: PageDocumentRule[]
   /** Link search; `false` or omitted hides the search button. */
   search?: SearchConfig | false
-  /** Short expiring links; `false` or omitted keeps Presentation's own shared link. */
+  /**
+   * Short expiring links; `false` or omitted keeps Sanity's own shared preview link (the page's URL
+   * with the share secret in it).
+   */
   links?:
     | {
         /** A store, or a function returning one per request (for runtime bindings such as KV). */
@@ -167,6 +176,10 @@ function rawClient(client: PreviewClient) {
 
 export function createPreviewBar(options: PreviewBarOptions) {
   const studioPath = options.studioPath ?? '/studio'
+  const visualEditorTool =
+    options.visualEditorTool === false
+      ? null
+      : options.visualEditorTool || DEFAULT_VISUAL_EDITOR_TOOL
   const basePath = options.basePath ?? PREVIEW_BAR_ROUTE
   const search = options.search || null
   const links = options.links || null
@@ -201,6 +214,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
     return {
       brand: options.brand,
       studioPath,
+      visualEditorTool,
       projectId: options.projectId ?? ctx.client.config?.().projectId ?? null,
       basePath,
       releases: releasesResult.status === 'fulfilled' ? activeReleases(releasesResult.value) : [],

@@ -4,6 +4,7 @@ export {
   VisualEditorBar,
   type DocumentPaneOptions,
   type PreviewBarData,
+  type PreviewBarClientOptions,
   type PreviewBarOptions,
   type StudioConfigLoader,
 } from './PreviewBar'

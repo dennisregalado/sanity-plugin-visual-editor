@@ -51,6 +51,13 @@ export function readPreviewBarPosition(search: string): PreviewBarPosition {
  */
 export type PreviewBarContext = 'site' | 'tool'
 
+/**
+ * The Visual Editor tool's default name, in its Studio URL (`/studio/visual-editor`). The Studio
+ * plugin registers it under this name unless `visualEditor({name})` renames it; the site's server
+ * config (`visualEditorTool`) and the bar fall back to the same name.
+ */
+export const DEFAULT_VISUAL_EDITOR_TOOL = 'visual-editor'
+
 export const PREVIEW_BAR_CONTEXT_PARAM = 'context'
 
 export function readPreviewBarContext(search: string): PreviewBarContext {

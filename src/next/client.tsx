@@ -9,7 +9,7 @@ import {usePathname, useRouter} from 'next/navigation'
 import {useEffect, useRef, useState, useTransition} from 'react'
 
 import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
-import type {PreviewBarOptions} from '../bar/shell'
+import type {PreviewBarClientOptions} from '../bar/shell'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
@@ -137,17 +137,17 @@ function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void,
 }
 
 /**
- * The bar itself, for `app/__visual-editor/page.tsx`. `options` are the bar's client options
- * (`mountPreviewBar`): e.g. `{visualEditor: {tool: 'editor'}}` for a renamed Visual Editor tool.
- * Functions such as `studioConfig` can't cross from a Server Component; pass those from a client
- * component that renders this one.
+ * The bar itself, for `app/__visual-editor/page.tsx`. `data` carries the server config (the Studio
+ * path, the Visual Editor tool's name, …), so most sites pass nothing else. `options` are the
+ * bar's client options (`mountPreviewBar`); functions such as `studioConfig` can't cross from a
+ * Server Component, so pass those from a client component that renders this one.
  */
 export function PreviewBarFrame({
   data,
   options,
 }: {
   data: PreviewBarData
-  options?: PreviewBarOptions
+  options?: PreviewBarClientOptions
 }) {
   const ref = useMounted(
     ({mountPreviewBar}, element) => mountPreviewBar(element, data, options),

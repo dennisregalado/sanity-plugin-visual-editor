@@ -45,7 +45,7 @@ import {
   type SetOverflow,
   useSearchShortcut,
   useToolEditor,
-  type PreviewBarOptions,
+  type PreviewBarClientOptions,
   type ToolEditorState,
 } from './shell'
 
@@ -71,7 +71,7 @@ export function VisualEditorBar({
   initialPageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   initialPageDocument?: {id: string; type: string} | null
@@ -453,7 +453,7 @@ function MoreMenu({
   setOverflow,
 }: {
   path: string | null
-  menu?: PreviewBarOptions['menu']
+  menu?: PreviewBarClientOptions['menu']
   setOverflow: SetOverflow
 }) {
   const [open, setOpen] = useState(false)
@@ -516,7 +516,7 @@ export function VisualEditorBarApp({
   pageDocument,
 }: {
   data: PreviewBarData
-  options: PreviewBarOptions
+  options: PreviewBarClientOptions
   native: unknown
   editorState?: ToolEditorState
   pageDocument?: {id: string; type: string} | null

@@ -1,16 +1,28 @@
-/** The site bar's Edit button: what it does, from the bar's options and state. */
+/** The site bar's Edit button: what it does, from the bar's options, data and state. */
 
-/** The Studio plugin's default tool name (`visualEditor({name})` in `../studio`). */
-export const DEFAULT_VISUAL_EDITOR_TOOL = 'visual-editor'
+import {DEFAULT_VISUAL_EDITOR_TOOL} from '../core/protocol'
+
+export {DEFAULT_VISUAL_EDITOR_TOOL}
+
+/** The bar's client `visualEditor` option (`PreviewBarClientOptions`). */
+export type VisualEditorOption = boolean | {tool?: string} | undefined
 
 /**
- * The Visual Editor tool the bar links to. On by default: the Studio side of this plugin always
- * registers the tool (as `visual-editor` unless renamed). `false` turns the link off; `{tool}`
- * names a renamed tool.
+ * The Visual Editor tool the bar links to, or `null` for no link. The client option wins when set
+ * (`false`: no link; `{tool}`: that tool); otherwise the server's `visualEditorTool` from the bar's
+ * data (`null`: no link); otherwise `visual-editor`, the name the Studio plugin registers unless
+ * renamed.
  */
-export function visualEditorToolFor(option: boolean | {tool?: string} | undefined): string | null {
+export function visualEditorToolFor(
+  option: VisualEditorOption,
+  fromData?: string | null,
+): string | null {
   if (option === false) return null
-  return (typeof option === 'object' && option.tool) || DEFAULT_VISUAL_EDITOR_TOOL
+  if (typeof option === 'object' && option.tool) return option.tool
+  // `true` or `{}` asks for the link even if the server turned it off.
+  if (option) return fromData || DEFAULT_VISUAL_EDITOR_TOOL
+  if (fromData === null) return null
+  return fromData || DEFAULT_VISUAL_EDITOR_TOOL
 }
 
 export type EditAction = 'site-pane' | 'tool-link' | null
@@ -18,23 +30,26 @@ export type EditAction = 'site-pane' | 'tool-link' | null
 /**
  * Edit opens the Visual Editor tool (`tool-link`) or the document pane beside the page
  * (`site-pane`). A bar set up with the pane (`documentPane` + `studioConfig`) keeps the pane
- * unless `visualEditor` was asked for; the button hides while the pane is open or can't open.
+ * unless the client's `visualEditor` option asked for the tool; the button hides while the pane is
+ * open or can't open. `tool` is the resolved tool (`visualEditorToolFor`).
  */
 export function editActionFor({
   signedIn,
   visualEditor,
+  tool,
   panelEnabled,
   paneCanOpen,
   paneOpen,
 }: {
   signedIn: boolean
-  visualEditor: boolean | {tool?: string} | undefined
+  visualEditor: VisualEditorOption
+  tool: string | null
   panelEnabled: boolean
   paneCanOpen: boolean
   paneOpen: boolean
 }): EditAction {
   if (!signedIn) return null
-  if (visualEditor) return 'tool-link'
+  if (visualEditor && tool) return 'tool-link'
   if (panelEnabled) return paneCanOpen && !paneOpen ? 'site-pane' : null
-  return visualEditorToolFor(visualEditor) ? 'tool-link' : null
+  return tool ? 'tool-link' : null
 }

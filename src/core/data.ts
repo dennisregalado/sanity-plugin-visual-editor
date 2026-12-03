@@ -28,6 +28,12 @@ export type PreviewBarData = {
   brand: PreviewBarBrand
   /** Where the embedded Studio lives, e.g. `/studio`. */
   studioPath: string
+  /**
+   * The Visual Editor tool's name in the Studio, for the bar's Edit link: `visual-editor` unless
+   * renamed, `null` for no link. Omitted (data from an older server or built by hand) means the
+   * default name.
+   */
+  visualEditorTool?: string | null
   /** The Sanity project ID, for the workspace menu's "Manage project" and "Invite members". */
   projectId: string | null
   /** The bar's route; its endpoints live under it. */

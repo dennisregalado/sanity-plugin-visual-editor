@@ -18,14 +18,18 @@ import type {StudioConfigLoader} from './StudioLayer'
 
 export type {StudioConfigLoader}
 
-/** Client-side options for `mountPreviewBar`. */
-export type PreviewBarOptions = {
+/**
+ * The bar's client-side options, for `mountPreviewBar` (and Next.js's `PreviewBarFrame`). Not the
+ * server config of the same old name (`createPreviewBar` in `sanity-plugin-visual-editor/server`).
+ */
+export type PreviewBarClientOptions = {
   studioConfig?: StudioConfigLoader
   documentPane?: boolean | DocumentPaneOptions
   /**
-   * The Edit button opens the Studio's Visual Editor tool. On by default (`visual-editor`); pass
-   * `{tool}` if `visualEditor({name})` renamed it, or `false` for no link. With `documentPane`
-   * (and `studioConfig`), Edit opens the pane instead unless this is set.
+   * The Edit button opens the Studio's Visual Editor tool: by default the one the server config
+   * names (`visualEditorTool` in `createPreviewBar`, default `visual-editor`). Set this only to
+   * override it here: `{tool}` for another tool, `false` for no link, `true` for the link even with
+   * `documentPane`. With `documentPane` (and `studioConfig`), Edit opens the pane unless this is set.
    */
   visualEditor?: boolean | {tool?: string}
   menu?: {code?: string; editPreferences?: () => void}
@@ -42,6 +46,9 @@ export type DocumentPaneOptions = {
   allFieldsGroup?: boolean
   side?: PaneSide
 }
+
+/** @deprecated Renamed `PreviewBarClientOptions`, apart from the server's `PreviewBarOptions`. */
+export type PreviewBarOptions = PreviewBarClientOptions
 
 export type {PreviewBarData}
 

@@ -39,6 +39,7 @@ import {
   type SetOverflow,
 } from './shell'
 import {BarPositionContext} from './context'
+import {DEFAULT_VISUAL_EDITOR_TOOL, editActionFor, visualEditorToolFor} from './edit-action'
 
 const SITE_BAR_CSS = `${SHARED_BAR_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-layout {
@@ -129,9 +130,7 @@ export function SitePreviewBar({
   const path = useHostPath()
   const position = useContext(BarPositionContext)
   useLiveStatusToasts()
-  const visualEditorTool = options.visualEditor
-    ? (typeof options.visualEditor === 'object' && options.visualEditor.tool) || 'visual-editor'
-    : null
+  const visualEditorTool = visualEditorToolFor(options.visualEditor)
   const [barElement, setBarElement] = useState<HTMLElement | null>(null)
   const barWidth = useElementWidth(barElement)
   const showLabels = barWidth >= 600
@@ -213,13 +212,13 @@ export function SitePreviewBar({
     pane.openPane()
   }
 
-  const editAction: 'site-pane' | 'tool-link' | null = !signedIn
-    ? null
-    : visualEditorTool
-      ? 'tool-link'
-      : panelEnabled && pane.canOpen && !pane.open
-        ? 'site-pane'
-        : null
+  const editAction = editActionFor({
+    signedIn,
+    visualEditor: options.visualEditor,
+    panelEnabled,
+    paneCanOpen: pane.canOpen,
+    paneOpen: pane.open,
+  })
 
   function closeStudioSearch() {
     setSearchOpen(false)
@@ -324,7 +323,7 @@ export function SitePreviewBar({
                 path={path ?? '/'}
                 perspectiveKey={serializePerspective(perspective)}
                 studio={signedIn ? studioSharing : null}
-                toolPath={`${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? 'visual-editor'}`}
+                toolPath={`${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? DEFAULT_VISUAL_EDITOR_TOOL}`}
                 setOverflow={setOverflow}
               />
             )}
@@ -357,24 +356,13 @@ export function SitePreviewBar({
                 </StudioTooltip>
               </span>
             )}
-            {session.status === 'signed-out' ? (
+            {session.status === 'signed-out' && (
               <Button
                 mode="default"
                 padding={2}
                 text={signingIn ? 'Signing in…' : 'Sign in'}
                 disabled={signingIn}
                 onClick={signIn}
-              />
-            ) : panelEnabled || visualEditorTool ? null : (
-              <Button
-                as="a"
-                mode="default"
-                padding={2}
-                text="Visual Editor"
-                aria-label="Visual Editor"
-                href={`${data.studioPath}/presentation?${editorParams}`}
-                target="_blank"
-                rel="noopener"
               />
             )}
           </div>

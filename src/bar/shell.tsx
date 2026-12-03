@@ -22,6 +22,11 @@ export type {StudioConfigLoader}
 export type PreviewBarOptions = {
   studioConfig?: StudioConfigLoader
   documentPane?: boolean | DocumentPaneOptions
+  /**
+   * The Edit button opens the Studio's Visual Editor tool. On by default (`visual-editor`); pass
+   * `{tool}` if `visualEditor({name})` renamed it, or `false` for no link. With `documentPane`
+   * (and `studioConfig`), Edit opens the pane instead unless this is set.
+   */
   visualEditor?: boolean | {tool?: string}
   menu?: {code?: string; editPreferences?: () => void}
 }

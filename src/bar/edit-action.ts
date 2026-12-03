@@ -25,31 +25,19 @@ export function visualEditorToolFor(
   return fromData || DEFAULT_VISUAL_EDITOR_TOOL
 }
 
-export type EditAction = 'site-pane' | 'tool-link' | null
+export type EditAction = 'tool-link' | null
 
 /**
- * Edit opens the Visual Editor tool (`tool-link`) or the document pane beside the page
- * (`site-pane`). A bar set up with the pane (`documentPane` + `studioConfig`) keeps the pane
- * unless the client's `visualEditor` option asked for the tool; the button hides while the pane is
- * open or can't open. `tool` is the resolved tool (`visualEditorToolFor`).
+ * Edit links to the Visual Editor tool, for signed-in editors, unless the link is off. The document
+ * pane is the tool's alone: the site bar never opens one.
  */
 export function editActionFor({
   signedIn,
-  visualEditor,
   tool,
-  panelEnabled,
-  paneCanOpen,
-  paneOpen,
 }: {
   signedIn: boolean
-  visualEditor: VisualEditorOption
+  /** The resolved tool (`visualEditorToolFor`). */
   tool: string | null
-  panelEnabled: boolean
-  paneCanOpen: boolean
-  paneOpen: boolean
 }): EditAction {
-  if (!signedIn) return null
-  if (visualEditor && tool) return 'tool-link'
-  if (panelEnabled) return paneCanOpen && !paneOpen ? 'site-pane' : null
-  return tool ? 'tool-link' : null
+  return signedIn && tool ? 'tool-link' : null
 }

@@ -23,13 +23,20 @@ export type {StudioConfigLoader}
  * server config of the same old name (`createPreviewBar` in `sanity-plugin-visual-editor/server`).
  */
 export type PreviewBarClientOptions = {
+  /**
+   * Loads the project's Studio config, for the Studio's own search and the share menu's sharing
+   * switch in the bar. Without it, search is disabled and sharing is read-only.
+   */
   studioConfig?: StudioConfigLoader
+  /**
+   * @deprecated Does nothing: the document pane is the Visual Editor tool's alone. On the site,
+   * Edit opens the tool.
+   */
   documentPane?: boolean | DocumentPaneOptions
   /**
    * The Edit button opens the Studio's Visual Editor tool: by default the one the server config
    * names (`visualEditorTool` in `createPreviewBar`, default `visual-editor`). Set this only to
-   * override it here: `{tool}` for another tool, `false` for no link, `true` for the link even with
-   * `documentPane`. With `documentPane` (and `studioConfig`), Edit opens the pane unless this is set.
+   * override it here: `{tool}` for another tool, `false` for no link.
    */
   visualEditor?: boolean | {tool?: string}
   menu?: {code?: string; editPreferences?: () => void}
@@ -41,7 +48,7 @@ export type MoreMenuOptions = {
   preferences?: {id: string; type: string}
 }
 
-/** `documentPane` settings. */
+/** @deprecated `documentPane` settings, which do nothing: the site bar has no document pane. */
 export type DocumentPaneOptions = {
   allFieldsGroup?: boolean
   side?: PaneSide
@@ -232,73 +239,6 @@ export function overflowWhileHovered(key: string, setOverflow: SetOverflow) {
     onFocus: () => setOverflow(key, true),
     onBlur: () => setOverflow(key, false),
   }
-}
-
-const OVERLAYS = '[data-ui="Dialog"], [data-ui="Popover"], [data-ui="Tooltip"]'
-
-export function usePaneOverlays(
-  open: boolean,
-  width: number,
-  side: PaneSide,
-  setOverflow: SetOverflow,
-) {
-  useEffect(() => {
-    if (!open) return
-    let frame = 0
-    function check() {
-      frame = 0
-      const outside = [...document.querySelectorAll<HTMLElement>(OVERLAYS)].some((element) => {
-        if (element.closest('[data-preview-bar-panel]')) return false
-        if (element.dataset.ui === 'Dialog') return true
-        const rect = element.getBoundingClientRect()
-        if (rect.width === 0) return false
-        return side === 'right' ? rect.left < window.innerWidth - width - 1 : rect.right > width + 1
-      })
-      setOverflow('pane-overlay', outside)
-    }
-    const observer = new MutationObserver(() => {
-      frame ||= requestAnimationFrame(check)
-    })
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['style', 'data-placement'],
-    })
-    return () => {
-      observer.disconnect()
-      cancelAnimationFrame(frame)
-      setOverflow('pane-overlay', false)
-    }
-  }, [open, width, side, setOverflow])
-}
-
-function isEditable(target: EventTarget | null) {
-  const element = target as HTMLElement | null
-  return Boolean(
-    element?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'),
-  )
-}
-
-export function usePaneShortcut(toggle: () => void, enabled: boolean) {
-  useEffect(() => {
-    if (!enabled) return
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key.toLowerCase() !== 'e' || event.metaKey || event.ctrlKey || event.altKey) return
-      if (event.repeat || event.isComposing || isEditable(event.target)) return
-      event.preventDefault()
-      toggle()
-    }
-    function onMessage(message: PreviewBarMessage) {
-      if (message.type === 'sanity-visual-editor:pane') toggle()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    const unsubscribe = host.subscribe(onMessage)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      unsubscribe()
-    }
-  }, [toggle, enabled])
 }
 
 export function useSearchShortcut(open: () => void, enabled: boolean) {

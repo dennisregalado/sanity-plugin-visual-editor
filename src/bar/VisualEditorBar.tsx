@@ -423,7 +423,6 @@ export function VisualEditorBar({
             native={native}
             studioPath={data.studioPath}
             perspective={studioPerspective}
-            onPerspectiveChange={switchPerspective}
             onSharingClient={setStudioSharing}
             newDocument={{
               open: newDocumentOpen,
@@ -431,7 +430,6 @@ export function VisualEditorBar({
               onClose: () => setNewDocumentOpen(false),
               onSelect: createDocument,
             }}
-            allFieldsGroup={true}
             onReady={() => setStudioReady(true)}
             search={{
               open: studioSearch && searchOpen,

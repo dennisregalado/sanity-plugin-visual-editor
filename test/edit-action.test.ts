@@ -31,43 +31,16 @@ describe('visualEditorToolFor', () => {
 })
 
 describe('editActionFor', () => {
-  const base = {
-    signedIn: true,
-    visualEditor: undefined,
-    tool: 'visual-editor',
-    panelEnabled: false,
-    paneCanOpen: false,
-    paneOpen: false,
-  }
-
-  test('links to the Visual Editor tool with no client options (any framework)', () => {
-    expect(editActionFor(base)).toBe('tool-link')
+  test('links to the Visual Editor tool for signed-in editors (any framework)', () => {
+    expect(editActionFor({signedIn: true, tool: 'visual-editor'})).toBe('tool-link')
+    expect(editActionFor({signedIn: true, tool: 'editor'})).toBe('tool-link')
   })
 
   test('shows nothing until signed in', () => {
-    expect(editActionFor({...base, signedIn: false})).toBeNull()
+    expect(editActionFor({signedIn: false, tool: 'visual-editor'})).toBeNull()
   })
 
-  test('no Edit button when the tool link is off and there is no pane', () => {
-    expect(editActionFor({...base, visualEditor: false, tool: null})).toBeNull()
-    expect(editActionFor({...base, tool: null})).toBeNull()
-  })
-
-  test('a bar with the document pane keeps the pane', () => {
-    const pane = {...base, panelEnabled: true, paneCanOpen: true}
-    expect(editActionFor(pane)).toBe('site-pane')
-    expect(editActionFor({...pane, paneOpen: true})).toBeNull()
-    expect(editActionFor({...pane, paneCanOpen: false})).toBeNull()
-  })
-
-  test('a server tool name alone does not replace the pane', () => {
-    const pane = {...base, tool: 'editor', panelEnabled: true, paneCanOpen: true}
-    expect(editActionFor(pane)).toBe('site-pane')
-  })
-
-  test('asking for the tool on the client wins over the pane', () => {
-    expect(
-      editActionFor({...base, visualEditor: true, panelEnabled: true, paneCanOpen: true}),
-    ).toBe('tool-link')
+  test('no Edit button when the tool link is off', () => {
+    expect(editActionFor({signedIn: true, tool: null})).toBeNull()
   })
 })

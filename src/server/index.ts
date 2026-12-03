@@ -52,8 +52,8 @@ export type PreviewBarOptions = {
   /** The bar's route. Default `/__visual-editor`. */
   basePath?: string
   /**
-   * Which document each page shows: the Studio Presentation tool's `resolve.mainDocuments` list
-   * (`defineDocuments([...])`). With it, signed-in editors see the page's document status.
+   * Which document each page shows: the Studio's `resolve.mainDocuments` list
+   * (`defineDocuments([...])`). The Visual Editor tool asks the bar's `/document` route for it.
    */
   pageDocuments?: PageDocumentRule[]
   /** Link search; `false` or omitted hides the search button. */

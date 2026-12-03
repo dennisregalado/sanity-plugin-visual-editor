@@ -9,6 +9,7 @@ import {usePathname, useRouter} from 'next/navigation'
 import {useEffect, useRef, useState, useTransition} from 'react'
 
 import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
+import type {PreviewBarOptions} from '../bar/shell'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
@@ -135,9 +136,23 @@ function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void,
   return ref
 }
 
-/** The bar itself, for `app/__visual-editor/page.tsx`. */
-export function PreviewBarFrame({data}: {data: PreviewBarData}) {
-  const ref = useMounted(({mountPreviewBar}, element) => mountPreviewBar(element, data), [data])
+/**
+ * The bar itself, for `app/__visual-editor/page.tsx`. `options` are the bar's client options
+ * (`mountPreviewBar`): e.g. `{visualEditor: {tool: 'editor'}}` for a renamed Visual Editor tool.
+ * Functions such as `studioConfig` can't cross from a Server Component; pass those from a client
+ * component that renders this one.
+ */
+export function PreviewBarFrame({
+  data,
+  options,
+}: {
+  data: PreviewBarData
+  options?: PreviewBarOptions
+}) {
+  const ref = useMounted(
+    ({mountPreviewBar}, element) => mountPreviewBar(element, data, options),
+    [data, options],
+  )
   return <div ref={ref} style={{height: '100%'}} />
 }
 

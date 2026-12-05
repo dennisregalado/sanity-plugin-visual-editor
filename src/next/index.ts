@@ -244,9 +244,7 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
   const getSecret = () => (typeof secret === 'function' ? secret() : secret) ?? ''
   const bar = createNextPreviewBar({bar: createPreviewBar(barOptions), client, secret: getSecret})
   const getService = () => hubBinding?.()
-  // MERGE: pass `{secret: hubSecret}` once the hub client takes options.
-  void hubSecret
-  const {hubFor} = createPreviewHubClient(getService)
+  const {hubFor} = createPreviewHubClient(getService, {secret: hubSecret})
   if (barOptions.links && !secret) {
     console.warn(
       'sanity-visual-editor: short links are on without a `secret`, so any draft-mode session can mint them; set `secret` and use `enableDraftMode` for the draft-mode route',
@@ -264,6 +262,7 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
   const routes = createPreviewRoutes({
     secret: getSecret,
     hub: getService,
+    hubSecret,
     client,
     basePath: routesPath,
     fallbackHub: requestHub,

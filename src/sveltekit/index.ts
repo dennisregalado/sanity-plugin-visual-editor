@@ -489,9 +489,7 @@ export function createSvelteKitVisualEditor(options: CreateSvelteKitVisualEditor
     signingSecret,
     previewCookie,
   })
-  // MERGE: pass `{secret: hubSecret}` once the hub client takes options.
-  void hubSecret
-  const hubClient = createPreviewHubClient(hub ?? (() => undefined))
+  const hubClient = createPreviewHubClient(hub ?? (() => undefined), {secret: hubSecret})
   const base = (routesPath ?? PREVIEW_ROUTES_PATH).replace(/\/+$/, '')
 
   /**

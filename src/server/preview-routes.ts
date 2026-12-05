@@ -41,6 +41,11 @@ export type PreviewRoutesOptions = {
   secret: string | (() => string)
   /** The hub Worker's service binding (`() => env.PREVIEW_HUB`); `undefined` turns the routes off. */
   hub?: () => PreviewHubFetcher | undefined
+  /**
+   * The hub Worker's shared secret (its `PREVIEW_HUB_SECRET` var), sent with every call to it.
+   * Not used with `hubFor`, whose client carries its own.
+   */
+  hubSecret?: string | (() => string | undefined)
   /** In place of `hub`: the hub for a name, from a `createPreviewHubClient` the caller already has. */
   hubFor?: (name: string) => PreviewHub | null
   /**
@@ -89,7 +94,9 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
   const basePath = (options.basePath ?? PREVIEW_ROUTES_PATH).replace(/\/+$/, '')
   const maxBytes = options.maxBytes ?? 1_000_000
   const secret = () => (typeof options.secret === 'function' ? options.secret() : options.secret)
-  const hubFor = options.hubFor ?? createPreviewHubClient(options.hub ?? (() => undefined)).hubFor
+  const hubFor =
+    options.hubFor ??
+    createPreviewHubClient(options.hub ?? (() => undefined), {secret: options.hubSecret}).hubFor
   const trim = (path: string) => path.replace(/\/+$/, '')
   const liveEditPath = trim(
     options.paths?.liveEdit ?? `${basePath}${LIVE_EDIT_PATH.slice(PREVIEW_ROUTES_PATH.length)}`,

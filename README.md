@@ -71,6 +71,7 @@ export const visualEditor = createSvelteKitVisualEditor({
   search: {routes, types},
   links: {store: () => kvStore(env.PREVIEW_LINKS)},
   hub: () => env.PREVIEW_HUB as PreviewHubFetcher | undefined,
+  hubSecret: () => env.PREVIEW_HUB_SECRET, // the hub Worker's PREVIEW_HUB_SECRET
   // Optional: customize expired / unavailable `/p/<code>` HTML screens
   // renderLinkError: ({expired, brand}) => `<html>...</html>`,
 })
@@ -175,12 +176,17 @@ The frame is transparent, so keep site chrome (headers, footers) out of this rou
 export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
 ```
 
+**Keep the hub private.** It reads drafts with your Sanity token, so it must only be reachable through the site's service binding. In its `wrangler.jsonc` set `"workers_dev": false` and `"preview_urls": false`, and give it no routes. Then add a shared secret as a second lock: `wrangler secret put PREVIEW_HUB_SECRET` on the hub, and the same value on the site as `hubSecret: () => env.PREVIEW_HUB_SECRET`. With the secret set, the hub answers `401` to any request without it.
+
+**Deploys.** By default Cloudflare lets a running Durable Object keep its old code for up to five minutes after a deploy. Set `"durable_objects": {"code_update_strategy": {"mode": "immediate"}}` in the hub's `wrangler.jsonc` so tabs move to the new version at once (they reconnect and refresh). Either way the hub closes each socket after 15 to 20 minutes, and tabs reconnect from where they were.
+
 The hub keeps a local copy of your dataset for instant updates. Large document types that preview pages rarely read can stay out of it, set as Worker vars (comma-separated):
 
-| Var                                 | Default                  | Effect                                                                                                 |
-| ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant` | Not bulk-loaded; a document is fetched only when a held result references it. `""` loads every type.   |
-| `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`         | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all. |
+| Var                                 | Default                  | Effect                                                                                                                                                                                                                                         |
+| ----------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant` | Not bulk-loaded; a document is fetched only when a held result references it. `""` loads every type.                                                                                                                                           |
+| `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`         | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all.                                                                                                                                         |
+| `PREVIEW_HUB_MIRROR_MAX_BYTES`      | `16000000`               | Above this much mirrored JSON the hub stops holding a local copy and refetches from Sanity instead: updates take about a second and unsaved edits show once saved. `/api/preview/hub/stats` then shows `refetchOnly: true`. `"0"` is no limit. |
 
 ```jsonc
 // wrangler.jsonc
@@ -215,6 +221,7 @@ export const visualEditor = createNextVisualEditor({
   // Any long random string. Signs live tickets, live edits and the editor session.
   secret: () => process.env.VISUAL_EDITOR_SECRET ?? '',
   hub: () => env().PREVIEW_HUB,
+  hubSecret: () => env().PREVIEW_HUB_SECRET,
 })
 ```
 
@@ -294,6 +301,7 @@ export default {
       const routes = createPreviewRoutes({
         secret: env.VISUAL_EDITOR_SECRET,
         hub: () => env.PREVIEW_HUB,
+        hubSecret: env.PREVIEW_HUB_SECRET,
       })
       const upgrade = await routes.upgrade(request)
       if (upgrade) return upgrade

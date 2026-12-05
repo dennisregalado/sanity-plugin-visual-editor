@@ -283,6 +283,34 @@ describe('SvelteKit hub routes', () => {
   })
 })
 
+describe('hub secret', () => {
+  test('both the reads and the routes send the hub its shared secret', async () => {
+    const seen: (string | null)[] = []
+    const service = {
+      fetch: async (_input: string | Request, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get('x-preview-hub-secret'))
+        return Response.json({result: 'ok', cursor: 'e:1', events: []})
+      },
+    }
+    const editor = createSvelteKitVisualEditor({
+      brand: {title: 'Acme'},
+      secret: SECRET,
+      client,
+      hub: () => service,
+      hubSecret: () => 'hub-secret',
+    })
+    await editor.hubFor('drafts')!.query('*')
+    const routes = createPreviewRoutes({
+      secret: SECRET,
+      hub: () => service,
+      hubSecret: 'hub-secret',
+      fallbackHub: () => 'drafts',
+    })
+    await routes.handle(new Request(`${ORIGIN}/api/preview/events`))
+    expect(seen).toEqual(['hub-secret', 'hub-secret'])
+  })
+})
+
 describe('createPreviewRoutes', () => {
   test('moved paths answer; the defaults they replaced do not', async () => {
     const routes = createPreviewRoutes({

@@ -53,13 +53,16 @@ export default defineConfig({
 
 ```ts
 import {env} from 'cloudflare:workers'
-import {SANITY_PREVIEW_SECRET} from '$app/env/private'
+import {SANITY_PREVIEW_SECRET, VISUAL_EDITOR_SECRET} from '$app/env/private'
 import {serverClient} from '$sanity/client.server'
 import {kvStore, type PreviewHubFetcher} from 'sanity-plugin-visual-editor/server'
 import {createSvelteKitVisualEditor} from 'sanity-plugin-visual-editor/sveltekit'
 
 export const visualEditor = createSvelteKitVisualEditor({
-  secret: () => SANITY_PREVIEW_SECRET,
+  secret: () => SANITY_PREVIEW_SECRET, // the `handlePreviewMode` secret
+  // Signs short-link sessions and live edits. Any long random string, kept apart from `secret`,
+  // which every editor's browser holds as its preview cookie.
+  signingSecret: () => VISUAL_EDITOR_SECRET,
   client: serverClient,
   brand: {title: 'My Store'},
   studioPath: '/studio',
@@ -192,7 +195,7 @@ For `next-sanity` sites on Cloudflare Workers through OpenNext.
 
 ### 1. Sanity Studio (`sanity.config.ts`)
 
-The same `visualEditor({...})` as above, with `previewMode.enable` set to your `next-sanity` draft-mode route (e.g. `/api/draft-mode/enable` from `defineEnableDraftMode`).
+The same `visualEditor({...})` as above, with `previewMode.enable` set to your draft-mode route (e.g. `/api/draft-mode/enable`, step 3).
 
 ### 2. Server config (`lib/visual-editor.ts`)
 
@@ -209,7 +212,8 @@ export const visualEditor = createNextVisualEditor({
   // visualEditorTool: 'editor', // only if `visualEditor({name: 'editor'})` renamed the tool
   pageDocuments: MAIN_DOCUMENTS, // the Studio's `resolve.mainDocuments`
   links: {store: () => kvStore(env().PREVIEW_LINKS)},
-  secret: () => process.env.VISUAL_EDITOR_SECRET ?? '', // any long random string
+  // Any long random string. Signs live tickets, live edits and the editor session.
+  secret: () => process.env.VISUAL_EDITOR_SECRET ?? '',
   hub: () => env().PREVIEW_HUB,
 })
 ```
@@ -232,7 +236,11 @@ export default async function Page({params}) {
 }
 // app/api/preview/[...path]/route.ts: the hub's long poll, stats and the Studio's live edits
 export const {GET, POST} = visualEditor.routes
+// app/api/draft-mode/enable/route.ts: in place of next-sanity's `defineEnableDraftMode`
+export const GET = visualEditor.enableDraftMode
 ```
+
+Use `visualEditor.enableDraftMode` for the draft-mode route. Next's draft-mode cookie is the same for everyone, so it can't tell an editor from someone who opened a short link. `enableDraftMode` checks the Studio's preview secret as `next-sanity` does, then marks the session as an editor's with a signed cookie, and only such a session can mint short links.
 
 ### 4. Reads: through the hub in draft mode
 
@@ -247,6 +255,8 @@ export async function fetchSanity(options) {
   return sanityFetch(options)
 }
 ```
+
+If the hub fails or times out, `hub.query` reads Sanity directly in the same perspective, so a preview page still renders (a little behind unsaved edits).
 
 ### 5. Root layout
 
@@ -299,6 +309,50 @@ Deploy the hub Worker from step 7 of the SvelteKit guide (`export {PreviewHub, d
 
 For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.jsonc'})` in `next.config.ts` with a config holding the same service binding, and run the hub with `wrangler dev` alongside. `next dev` can't upgrade WebSockets, so tabs long-poll (`/api/preview/events`) and the Studio sends edits as POSTs. Both fall back automatically.
 
+## Other frameworks
+
+The server is framework-neutral: web `Request` in, web `Response` out. The SvelteKit and Next.js entries are thin adapters over it, and both are held to the same conformance tests. An adapter supplies three things: the request's preview state, and how to turn preview on (for a short link) and off.
+
+```ts
+import {
+  createVisualEditor,
+  createPreviewRoutes,
+  type VisualEditorAdapter,
+} from 'sanity-plugin-visual-editor/server'
+
+const editor = createVisualEditor({brand: {title: 'My Store'}, links: {store}})
+const routes = createPreviewRoutes({secret, hub: () => env.PREVIEW_HUB, client})
+
+const adapter: VisualEditorAdapter = {
+  context: (request) => ({
+    request,
+    client, // a server Sanity client with a read token
+    previewEnabled: isPreview(request), // your framework's preview cookie
+    perspective: parsePerspective(readCookie(request, PERSPECTIVE_COOKIE)),
+  }),
+  enablePreview: (headers, request, link) => headers.append('set-cookie', previewCookie(link)),
+  disablePreview: (headers) => headers.append('set-cookie', clearPreviewCookie()),
+}
+
+export async function fetch(request: Request) {
+  return (
+    (await editor.handleLink(request, adapter)) ?? // /p/<code>
+    (await editor.handle(request, adapter)) ?? // /__visual-editor/*
+    (await routes.handle(request)) ?? // /api/preview/*
+    app.fetch(request)
+  )
+}
+```
+
+The bar's page renders `mountPreviewBar(element, await editor.loadBar(context))` from `sanity-plugin-visual-editor/bar`, and the site calls `connectVisualEditor` from `/host`, as in the SvelteKit guide.
+
+## Security notes
+
+- **Secrets.** `signingSecret` (SvelteKit) and `secret` (Next.js) sign short-link sessions, live tickets and live edits. Use a long random string and keep it out of the client bundle.
+- **Short links** never carry a secret. A session opened from one can preview until the link expires and can't mint links of its own.
+- **Next.js draft mode** is one cookie whose value is fixed per build, so a link's recipient who copies it by hand keeps draft mode until the next deploy. Redeploy to revoke.
+- **State-changing endpoints** accept same-origin requests only (the `Origin` header must name the site's host).
+
 ## Subpath Exports
 
 | Subpath                                             | Purpose                                                                                                          |
@@ -306,7 +360,7 @@ For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.
 | `sanity-plugin-visual-editor`                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)               |
 | `sanity-plugin-visual-editor/studio`                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                    |
 | `sanity-plugin-visual-editor/sveltekit`             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                   |
-| `sanity-plugin-visual-editor/server`                | Framework-agnostic server handlers, `createPreviewRoutes`, `createPreviewHubClient`, `kvStore`                   |
+| `sanity-plugin-visual-editor/server`                | Framework-neutral server: `createVisualEditor`, `createPreviewRoutes`, `VisualEditorAdapter`, `kvStore`          |
 | `sanity-plugin-visual-editor/host`                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`) |
 | `sanity-plugin-visual-editor/bar`                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                  |
 | `sanity-plugin-visual-editor/cloudflare`            | Cloudflare Durable Object `PreviewHub` + Worker fetch handler                                                    |

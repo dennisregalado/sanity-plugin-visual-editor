@@ -14,7 +14,11 @@ Visual Editor, preview bar, click-to-edit overlays, short preview links, and Clo
 
 ```bash
 bun add sanity-plugin-visual-editor
+# The hub Worker also evaluates GROQ locally:
+bun add groq-js
 ```
+
+Complete, buildable apps for each guide live in [`examples/sveltekit`](./examples/sveltekit) and [`examples/next`](./examples/next); CI builds both on every change. The snippets below show the wiring; the examples define everything around it (the Sanity client, env vars, route lists, Worker configs).
 
 ## Quick Start (SvelteKit × Sanity × Cloudflare)
 
@@ -77,14 +81,27 @@ export const visualEditor = createSvelteKitVisualEditor({
 })
 ```
 
+`MAIN_DOCUMENTS` is the Studio's `resolve.mainDocuments` list (`PageDocumentRule[]`), and `routes` / `types` feed the bar's search (`SearchRoute[]`, `SearchDocumentType[]`); all three types come from the root entry. See [`examples/sveltekit/src/lib/routes.ts`](./examples/sveltekit/src/lib/routes.ts).
+
 ### 3. Server Hook (`src/hooks.server.ts`)
 
 ```ts
 import {sequence} from '@sveltejs/kit/hooks'
+import {handlePreviewMode} from '@sanity/sveltekit/preview'
+import {SANITY_PREVIEW_SECRET} from '$app/env/private'
+import {serverClient} from '$sanity/client.server'
 import {visualEditor} from '$lib/server/visual-editor'
+
+// The same secret as the visual editor's `secret`.
+const handleSanity = handlePreviewMode({
+  client: serverClient,
+  preview: {secret: SANITY_PREVIEW_SECRET},
+})
 
 export const handle = sequence(handleSanity, visualEditor.handle)
 ```
+
+`handlePreviewMode` must come first: without it, preview stays off and the handle logs a warning. The site Worker needs `"compatibility_flags": ["nodejs_compat"]`.
 
 ### 4. Preview Bar Page (`src/routes/__visual-editor/`)
 
@@ -131,6 +148,10 @@ The frame is transparent, so keep site chrome (headers, footers) out of this rou
   import {page} from '$app/state'
   import type {PreviewBarHost} from 'sanity-plugin-visual-editor/host'
 
+  // `+layout.server.ts`: `load = ({locals}) => ({preview: locals.sanity.previewEnabled})`
+  let {data, children} = $props()
+  const preview = $derived(data.preview)
+
   let host: PreviewBarHost | undefined = $state.raw()
   $effect(() => {
     if (!preview) return
@@ -152,6 +173,8 @@ The frame is transparent, so keep site chrome (headers, footers) out of this rou
   })
   $effect(() => host?.setPath(page.url.pathname + page.url.search))
 </script>
+
+{@render children()}
 ```
 
 ### 6. Click-to-Edit Annotations
@@ -174,6 +197,28 @@ The frame is transparent, so keep site chrome (headers, footers) out of this rou
 
 ```ts
 export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
+```
+
+```jsonc
+// workers/preview-hub/wrangler.jsonc
+{
+  "name": "preview-hub",
+  "main": "src/index.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{"name": "PREVIEW_HUB", "class_name": "PreviewHub"}],
+    "code_update_strategy": {"mode": "immediate"},
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["PreviewHub"]}],
+  "version_metadata": {"binding": "CF_VERSION_METADATA"},
+  "vars": {
+    "SANITY_PROJECT_ID": "…",
+    "SANITY_DATASET": "production",
+    "SANITY_API_VERSION": "2025-02-19",
+  },
+  // Secrets: SANITY_API_READ_TOKEN, PREVIEW_HUB_SECRET
+}
 ```
 
 **Keep the hub private.** It reads drafts with your Sanity token, so it must only be reachable through the site's service binding. In its `wrangler.jsonc` set `"workers_dev": false` and `"preview_urls": false`, and give it no routes. Then add a shared secret as a second lock: `wrangler secret put PREVIEW_HUB_SECRET` on the hub, and the same value on the site as `hubSecret: () => env.PREVIEW_HUB_SECRET`. With the secret set, the hub answers `401` to any request without it.
@@ -257,7 +302,7 @@ Wrap the fetch helper your Server Components already use:
 export async function fetchSanity(options) {
   if (options.perspective !== 'published') {
     const hub = await visualEditor.hub() // null outside draft mode or without a hub
-    if (hub) return {data: await hub.query(options.query, options.params ?? {})}
+    if (hub) return {data: await hub.query(options.query, (await options.params) ?? {})}
   }
   return sanityFetch(options)
 }

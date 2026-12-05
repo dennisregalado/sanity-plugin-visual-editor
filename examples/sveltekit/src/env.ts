@@ -9,7 +9,9 @@ export const variables = defineEnvVars({
   SANITY_DATASET: {description: 'The Sanity dataset.'},
   SANITY_API_READ_TOKEN: {description: 'A Sanity Viewer token: the server reads drafts with it.'},
   SANITY_PREVIEW_SECRET: {
-    description:
-      'Any long random string: the `__sanity_preview` cookie value and the live-edit signing key.',
+    description: 'Any long random string: the `__sanity_preview` cookie value.',
+  },
+  VISUAL_EDITOR_SECRET: {
+    description: 'Another long random string: signs short-link sessions and live edits.',
   },
 })

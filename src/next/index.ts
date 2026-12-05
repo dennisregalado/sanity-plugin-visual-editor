@@ -253,8 +253,10 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
 
   /** This request's hub name: draft mode on, a preview perspective, a hub binding and a secret. */
   async function requestHub(): Promise<string | null> {
-    if (!hubBinding || !getService() || !getSecret()) return null
-    if (!(await draftMode()).isEnabled) return null
+    // Draft mode first: outside it (a prerender at build time included) the binding getter, which
+    // may need a request context (OpenNext's `getCloudflareContext()`), is never called.
+    if (!hubBinding || !(await draftMode()).isEnabled) return null
+    if (!getService() || !getSecret()) return null
     const perspective = parsePerspective((await cookies()).get(PERSPECTIVE_COOKIE)?.value)
     return previewHubName(perspective)
   }

@@ -1,6 +1,5 @@
-// The Studio's `previewMode.enable`: next-sanity turns draft mode on for a valid preview URL.
-import {defineEnableDraftMode} from 'next-sanity/draft-mode'
+// The Studio's `previewMode.enable`. In place of next-sanity's `defineEnableDraftMode`: it checks
+// the preview URL the same way, then marks the session as an editor's, which sharing links needs.
+import {visualEditor} from '@/lib/visual-editor'
 
-import {client, token} from '@/lib/sanity'
-
-export const {GET} = defineEnableDraftMode({client: client.withConfig({token})})
+export const GET = visualEditor.enableDraftMode

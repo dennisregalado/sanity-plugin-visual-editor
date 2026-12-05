@@ -12,6 +12,7 @@ export default {
       const routes = createPreviewRoutes({
         secret: env.VISUAL_EDITOR_SECRET,
         hub: () => env.PREVIEW_HUB,
+        hubSecret: env.PREVIEW_HUB_SECRET,
       })
       const upgrade = await routes.upgrade(request)
       if (upgrade) return upgrade

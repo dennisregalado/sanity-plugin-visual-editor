@@ -16,6 +16,8 @@ export const visualEditor = createNextVisualEditor({
   // visualEditorTool: 'editor', // only if `visualEditor({name: 'editor'})` renamed the tool
   pageDocuments: MAIN_DOCUMENTS, // the Studio's `resolve.mainDocuments`
   links: {store: () => kvStore(env().PREVIEW_LINKS)},
-  secret: () => process.env.VISUAL_EDITOR_SECRET ?? '', // any long random string
+  // Any long random string. Signs live tickets, live edits and the editor session.
+  secret: () => process.env.VISUAL_EDITOR_SECRET ?? '',
   hub: () => env().PREVIEW_HUB,
+  hubSecret: () => env().PREVIEW_HUB_SECRET,
 })

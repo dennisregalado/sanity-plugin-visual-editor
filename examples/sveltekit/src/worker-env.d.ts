@@ -4,5 +4,6 @@ declare namespace Cloudflare {
   interface Env {
     PREVIEW_LINKS: KVNamespace
     PREVIEW_HUB: Fetcher
+    PREVIEW_HUB_SECRET?: string
   }
 }

@@ -99,7 +99,7 @@ describe('createNextPreviewBar', () => {
     )
     expect(exit.status).toBe(204)
     expect(state.disabled).toBe(1)
-    expect(state.deleted).toEqual(['__sanity_preview_link'])
+    expect(state.deleted).toEqual(['__sanity_preview_link', '__sanity_preview_editor'])
     const unknown = await next.handlers.GET(
       new Request('https://shop.example/__visual-editor/nope'),
       params({action: 'nope'}),

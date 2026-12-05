@@ -1,8 +1,9 @@
 /**
- * The bar's server side, framework-neutral: each handler takes a web `Request` plus the request's
- * preview state and returns a web `Response`. Framework adapters (`sanity-plugin-visual-editor/sveltekit`,
- * later `/next`) supply that state and the one thing that differs per framework: turning preview
- * mode on and off.
+ * The Visual Editor's server side, framework-neutral: each handler takes a web `Request` plus the
+ * request's preview state and returns a web `Response`. A framework adapter
+ * (`sanity-plugin-visual-editor/sveltekit`, `/next`) is a {@link VisualEditorAdapter}: it supplies
+ * that state and the one thing that differs per framework, turning preview mode on and off. Every
+ * route is answered here, by `handle` and `handleLink`, so adapters share one implementation.
  */
 import {fetchSharedAccessQuery} from '@sanity/preview-url-secret/constants'
 
@@ -36,6 +37,7 @@ import {
 } from '../core/preview-links'
 import {findPageDocumentRule, type PageDocumentRule} from '../core/page-documents'
 import {DEFAULT_VISUAL_EDITOR_TOOL, PREVIEW_BAR_ROUTE} from '../core/protocol'
+import {isSameOrigin} from './cookies'
 
 export type PreviewBarOptions = {
   brand: PreviewBarBrand
@@ -111,6 +113,33 @@ export type PreviewContext = {
    * link-session cookie). Such sessions can't mint links of their own.
    */
   linkSession?: boolean
+  /**
+   * `false` when the adapter can tell editors apart and this session isn't a proven one (no valid
+   * editor-session cookie). Such sessions can't mint links either. Omitted where the framework's
+   * preview cookie already proves an editor.
+   */
+  editor?: boolean
+}
+
+/**
+ * What a framework adapter supplies. Everything else (routing, validation, responses) is shared.
+ *
+ * ```ts
+ * const adapter: VisualEditorAdapter = {
+ *   context: (request) => ({request, client, previewEnabled: isPreview(request), perspective}),
+ *   enablePreview: (headers, request, link) => headers.append('set-cookie', …),
+ *   disablePreview: (headers, request) => headers.append('set-cookie', …),
+ * }
+ * const response = (await editor.handle(request, adapter)) ?? (await next(request))
+ * ```
+ */
+export type VisualEditorAdapter = {
+  /** The request's preview state. */
+  context(request: Request): PreviewContext | Promise<PreviewContext>
+  /** Turns preview on for a session opened from a short link, until `link.expiresAt`. */
+  enablePreview?: PreviewModeSwitch
+  /** Turns preview off (the bar's Exit). */
+  disablePreview: PreviewModeSwitch
 }
 
 /**
@@ -137,9 +166,7 @@ function status(code: number, message: string) {
   return json({message}, {status: code})
 }
 
-function sameOrigin(request: Request) {
-  return request.headers.get('origin') === new URL(request.url).origin
-}
+const sameOrigin = isSameOrigin
 
 /**
  * `handlePreviewMode`'s cookie attributes: `SameSite=None; Secure` so the cookies also work inside
@@ -356,6 +383,9 @@ export function createPreviewBar(options: PreviewBarOptions) {
     if (!ctx.previewEnabled || !links) return status(404, 'Not found')
     if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
     if (ctx.linkSession) return status(403, 'Preview links can’t be shared from a preview link')
+    if (ctx.editor === false) {
+      return status(403, 'Sharing needs an editor session: open this page from the Studio')
+    }
     const body = (await ctx.request.json().catch(() => ({}))) as {pathname?: unknown}
     const pathname = normalizePreviewPathname(body?.pathname)
     if (!pathname) return status(400, 'Invalid pathname')
@@ -438,8 +468,50 @@ export function createPreviewBar(options: PreviewBarOptions) {
     }
   }
 
+  const base = basePath.replace(/\/+$/, '')
+  const linkBase = linkRoute.replace(/\/+$/, '')
+
+  /**
+   * Answers the bar's endpoints (`<basePath>/{perspective,exit,share,resolve,document}`), or
+   * returns `null` for any other request, which then goes to the framework. The bar's page itself
+   * (`<basePath>`) is the framework's to render, from `loadBar`.
+   */
+  async function handle(request: Request, adapter: VisualEditorAdapter): Promise<Response | null> {
+    const {pathname} = new URL(request.url)
+    if (!pathname.startsWith(`${base}/`)) return null
+    const action = pathname.slice(base.length + 1).replace(/\/+$/, '')
+    if (request.method === 'GET') {
+      if (action === 'resolve') return resolveHref(await adapter.context(request))
+      if (action === 'document') return pageDocument(await adapter.context(request))
+    } else if (request.method === 'POST') {
+      if (action === 'perspective') return perspective(await adapter.context(request))
+      if (action === 'share') return share(await adapter.context(request))
+      if (action === 'exit') return exit({request}, adapter.disablePreview)
+    }
+    return null
+  }
+
+  /**
+   * Answers `GET <linkRoute><code>`: the redirect into preview (through the adapter's
+   * `enablePreview`), a `404`/`503` JSON response for a link that is gone or can't be read (render
+   * your own page for those, e.g. `renderPreviewLinkErrorHtml`), or `null` for any other request.
+   */
+  async function handleLink(
+    request: Request,
+    adapter: Pick<VisualEditorAdapter, 'enablePreview'>,
+  ): Promise<Response | null> {
+    if (!links || request.method !== 'GET' || !adapter.enablePreview) return null
+    const {pathname} = new URL(request.url)
+    if (!pathname.startsWith(`${linkBase}/`)) return null
+    const code = pathname.slice(linkBase.length + 1)
+    if (!code || code.includes('/')) return null
+    return openLink(request, code, adapter.enablePreview)
+  }
+
   return {
     options: {...options, studioPath, basePath, linkRoute},
+    handle,
+    handleLink,
     resolveLink,
     loadBar,
     perspective,
@@ -453,11 +525,29 @@ export function createPreviewBar(options: PreviewBarOptions) {
 
 export type PreviewBar = ReturnType<typeof createPreviewBar>
 
+/** The framework-neutral server: `createPreviewBar` under the package's name. */
 export const createVisualEditor = createPreviewBar
 export type VisualEditor = PreviewBar
+export type VisualEditorOptions = PreviewBarOptions
 
 export {kvStore, memoryStore} from '../core/preview-links'
-export {LINK_SESSION_COOKIE, signLinkSession, verifyLinkSession} from './link-session'
+export {
+  EDITOR_SESSION_COOKIE,
+  EDITOR_SESSION_TTL_S,
+  LINK_SESSION_COOKIE,
+  signEditorSession,
+  signLinkSession,
+  verifyEditorSession,
+  verifyLinkSession,
+} from './link-session'
+export {
+  isSameOrigin,
+  previewCookieOptions,
+  readCookie,
+  serializeCookie,
+  type CookieOptions,
+} from './cookies'
+export {withHubFallback} from './hub-fallback'
 export type {KVNamespaceLike, PreviewLinkStore} from '../core/preview-links'
 export type {SearchConfig, SearchDocumentType, SearchRoute} from '../core/link-search'
 export type {PreviewBarBrand, PreviewBarData} from '../core/data'

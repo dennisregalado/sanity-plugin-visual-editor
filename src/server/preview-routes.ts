@@ -15,12 +15,14 @@
  */
 import {validatePreviewUrl} from '@sanity/preview-url-secret'
 
+import {byteLength, readCookie, serializeCookie} from './cookies'
 import {
   createLiveEditToken,
   createPreviewHubClient,
   LIVE_EDIT_COOKIE,
   LIVE_EDIT_PATH,
   LIVE_EDIT_TTL_S,
+  type PreviewHub,
   type PreviewHubFetcher,
   verifyLiveEditToken,
   verifyLiveTicket,
@@ -38,7 +40,9 @@ export type PreviewRoutesOptions = {
    */
   secret: string | (() => string)
   /** The hub Worker's service binding (`() => env.PREVIEW_HUB`); `undefined` turns the routes off. */
-  hub: () => PreviewHubFetcher | undefined
+  hub?: () => PreviewHubFetcher | undefined
+  /** In place of `hub`: the hub for a name, from a `createPreviewHubClient` the caller already has. */
+  hubFor?: (name: string) => PreviewHub | null
   /**
    * A server Sanity client with a read token, to check the Studio's preview secret when a
    * live-edit session starts. Without it, `live-edit/session` answers `404` (fine in a Worker
@@ -52,6 +56,15 @@ export type PreviewRoutesOptions = {
   fallbackHub?: (request: Request) => Promise<string | null> | string | null
   /** Default `/api/preview`. */
   basePath?: string
+  /**
+   * Single routes moved off `basePath`, as full paths: the tab's `socket` and `events`, the debug
+   * prefix `hub` (`<hub>/stats`, `<hub>/bench`) and the `liveEdit` prefix (`<liveEdit>`,
+   * `<liveEdit>/session`, `<liveEdit>/socket`). The Studio plugin and the tab must be pointed at
+   * the same paths.
+   */
+  paths?: {socket?: string; events?: string; hub?: string; liveEdit?: string}
+  /** The live-edit session cookie. Default `sanity-live-edit`. */
+  cookieName?: string
   /** Largest unsaved document accepted, in bytes. Default `1_000_000`. */
   maxBytes?: number
 }
@@ -60,19 +73,6 @@ const NO_STORE = {'cache-control': 'private, no-store', 'x-robots-tag': 'noindex
 
 function text(body: string, status: number) {
   return new Response(body, {status, headers: NO_STORE})
-}
-
-function readCookie(request: Request, name: string): string | undefined {
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const index = part.indexOf('=')
-    if (index < 0 || part.slice(0, index).trim() !== name) continue
-    try {
-      return decodeURIComponent(part.slice(index + 1).trim())
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
 }
 
 function isUpgrade(request: Request) {
@@ -89,27 +89,59 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
   const basePath = (options.basePath ?? PREVIEW_ROUTES_PATH).replace(/\/+$/, '')
   const maxBytes = options.maxBytes ?? 1_000_000
   const secret = () => (typeof options.secret === 'function' ? options.secret() : options.secret)
-  const {hubFor} = createPreviewHubClient(options.hub)
-  const liveEditPath = `${basePath}${LIVE_EDIT_PATH.slice(PREVIEW_ROUTES_PATH.length)}`
+  const hubFor = options.hubFor ?? createPreviewHubClient(options.hub ?? (() => undefined)).hubFor
+  const trim = (path: string) => path.replace(/\/+$/, '')
+  const liveEditPath = trim(
+    options.paths?.liveEdit ?? `${basePath}${LIVE_EDIT_PATH.slice(PREVIEW_ROUTES_PATH.length)}`,
+  )
+  const socketPath = trim(options.paths?.socket ?? `${basePath}/socket`)
+  const eventsPath = trim(options.paths?.events ?? `${basePath}/events`)
+  const hubPath = trim(options.paths?.hub ?? `${basePath}/hub`)
+  const cookieName = options.cookieName ?? LIVE_EDIT_COOKIE
+
+  /** The route a path names (`socket`, `live-edit/session`, …), or `null`. */
+  function routeOf(pathname: string): string | null {
+    const path = trim(pathname)
+    if (path === socketPath) return 'socket'
+    if (path === eventsPath) return 'events'
+    if (path === `${hubPath}/stats`) return 'hub/stats'
+    if (path === `${hubPath}/bench`) return 'hub/bench'
+    if (path === liveEditPath) return 'live-edit'
+    if (path === `${liveEditPath}/session`) return 'live-edit/session'
+    if (path === `${liveEditPath}/socket`) return 'live-edit/socket'
+    return null
+  }
 
   // Without a secret nothing verifies: tabs and the Studio are refused, never an error.
-  async function tabHub(request: Request, url: URL): Promise<string | null> {
+  async function tabHub(
+    request: Request,
+    url: URL,
+    fallbackHub: PreviewRoutesOptions['fallbackHub'],
+  ): Promise<string | null> {
     const ticket = url.searchParams.get(LIVE_TICKET_PARAM)
     if (ticket) return secret() ? verifyLiveTicket(secret(), ticket) : null
-    return (await options.fallbackHub?.(request)) ?? null
+    return (await fallbackHub?.(request)) ?? null
   }
 
   async function editor(request: Request) {
     if (!secret()) return false
-    return verifyLiveEditToken(secret(), readCookie(request, LIVE_EDIT_COOKIE))
+    return verifyLiveEditToken(secret(), readCookie(request, cookieName))
   }
 
-  /** Answers a hub route, or returns `null` for any other path. */
-  async function handle(request: Request): Promise<Response | null> {
+  /**
+   * Answers a hub route, or returns `null` for any other path. `overrides.fallbackHub` replaces
+   * the option of the same name for this request, for adapters whose preview state lives on the
+   * request (SvelteKit's `event.locals`).
+   */
+  async function handle(
+    request: Request,
+    overrides: Pick<PreviewRoutesOptions, 'fallbackHub'> = {},
+  ): Promise<Response | null> {
     const url = new URL(request.url)
-    if (!url.pathname.startsWith(`${basePath}/`)) return null
-    const route = url.pathname.slice(basePath.length + 1).replace(/\/+$/, '')
+    const route = routeOf(url.pathname)
+    if (!route) return null
     const method = request.method
+    const fallbackHub = overrides.fallbackHub ?? options.fallbackHub
 
     if (route === 'socket' || route === 'live-edit/socket') {
       if (method !== 'GET') return null
@@ -119,7 +151,7 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
         const hub = hubFor('drafts')
         return hub ? hub.editSocket() : text('No preview hub', 503)
       }
-      const name = await tabHub(request, url)
+      const name = await tabHub(request, url, fallbackHub)
       if (!name) return text('Preview mode only', 403)
       const hub = hubFor(name)
       // 204: nothing to follow (no hub binding). The tab stops trying.
@@ -129,7 +161,7 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
     }
 
     if (route === 'events' && method === 'GET') {
-      const name = await tabHub(request, url)
+      const name = await tabHub(request, url, fallbackHub)
       if (!name) return text('Preview mode only', 403)
       const hub = hubFor(name)
       if (!hub) return new Response(null, {status: 204, headers: NO_STORE})
@@ -141,7 +173,7 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
     }
 
     if ((route === 'hub/stats' || route === 'hub/bench') && method === 'GET') {
-      const name = await tabHub(request, url)
+      const name = await tabHub(request, url, fallbackHub)
       if (!name) return text('Preview mode only', 403)
       const hub = hubFor(name)
       if (!hub) {
@@ -166,21 +198,24 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
       const {isValid} = await validatePreviewUrl(options.client, request.url)
       if (!isValid) return text('Invalid preview secret', 401)
       const token = await createLiveEditToken(secret())
-      const cookie = [
-        `${LIVE_EDIT_COOKIE}=${encodeURIComponent(token)}`,
-        `Path=${liveEditPath}`,
-        `Max-Age=${LIVE_EDIT_TTL_S}`,
-        'HttpOnly',
-        ...(url.protocol === 'https:' ? ['Secure'] : []),
-        'SameSite=Strict',
-      ].join('; ')
+      const cookie = serializeCookie(cookieName, token, {
+        path: liveEditPath,
+        maxAge: LIVE_EDIT_TTL_S,
+        httpOnly: true,
+        secure: url.protocol === 'https:',
+        sameSite: 'strict',
+      })
       return new Response(null, {status: 204, headers: {...NO_STORE, 'set-cookie': cookie}})
     }
 
     if (route === 'live-edit' && method === 'POST') {
       if (!(await editor(request))) return text('No live-edit session', 401)
+      // The declared length first, so an oversized body is refused before it is read.
+      if (Number(request.headers.get('content-length')) > maxBytes) {
+        return text('Document too large', 413)
+      }
       const body = await request.text()
-      if (body.length > maxBytes) return text('Document too large', 413)
+      if (byteLength(body) > maxBytes) return text('Document too large', 413)
       let parsed: {document?: {_id?: unknown; _type?: unknown}; seq?: unknown}
       try {
         parsed = JSON.parse(body) as typeof parsed
@@ -207,6 +242,8 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
 
   return {
     basePath,
+    /** The route a path names (`socket`, `events`, `hub/stats`, `live-edit`, …), or `null`. */
+    route: routeOf,
     handle,
     /**
      * For a Worker entry, ahead of the framework: answers the two WebSocket routes and returns
@@ -215,7 +252,8 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
     async upgrade(request: Request): Promise<Response | null> {
       if (!isUpgrade(request)) return null
       const {pathname} = new URL(request.url)
-      if (pathname !== `${basePath}/socket` && pathname !== `${liveEditPath}/socket`) return null
+      const route = routeOf(pathname)
+      if (route !== 'socket' && route !== 'live-edit/socket') return null
       return handle(request)
     },
   }

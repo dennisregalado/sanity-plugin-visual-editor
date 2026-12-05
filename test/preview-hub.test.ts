@@ -1,20 +1,22 @@
-import {evaluate, parse} from 'groq-js'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
-import {PreviewHub, type PreviewHubEnv} from '../src/cloudflare'
+import {type PreviewHubEnv} from '../src/cloudflare'
 import {Mirror, parseTypeList} from '../src/cloudflare/mirror'
-
-type Doc = {_id: string; _type: string; [field: string]: unknown}
+import {
+  createHub,
+  fakeSanity,
+  poll as pollHub,
+  runGroq,
+  sleep,
+  until,
+  type Doc,
+} from './stubs/hub-harness'
 
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
-
-async function runGroq(docs: Doc[], query: string, params: Record<string, unknown> = {}) {
-  return (await evaluate(parse(query, {params}), {dataset: docs, params})).get()
-}
 
 describe('Mirror document types', () => {
   function mirrorOver(docs: Doc[], options?: ConstructorParameters<typeof Mirror>[1]) {
@@ -80,108 +82,6 @@ describe('Mirror document types', () => {
     expect(parseTypeList(' formSubmission, , secret ')).toEqual(['formSubmission', 'secret'])
   })
 })
-
-/** A fake Sanity API: query (raw and perspective), `/listen` and Live Content API streams. */
-function fakeSanity(docs: Doc[]) {
-  const encoder = new TextEncoder()
-  const sanity = {
-    docs,
-    /** Fail the mirror's bulk load (raw query) while true. */
-    failRaw: false,
-    /** Hold the mirror's bulk load until resolved. */
-    gate: null as Promise<void> | null,
-    /** Perspective (non-raw) queries answered. */
-    queries: 0,
-    /** Hold perspective queries until resolved (a slow Sanity answer). */
-    queryGate: null as Promise<void> | null,
-    listenUrl: null as URL | null,
-    listen: null as ReadableStreamDefaultController<Uint8Array> | null,
-    /** A `/listen` mutation with its result: a save the mirror sees before the query API. */
-    sendMutation(doc: Doc) {
-      sanity.listen!.enqueue(
-        encoder.encode(
-          `event: mutation\ndata: ${JSON.stringify({documentId: doc._id, transition: 'update', result: doc})}\n\n`,
-        ),
-      )
-    },
-    live: null as ReadableStreamDefaultController<Uint8Array> | null,
-    liveId: 0,
-    sendTags(tags: string[]) {
-      sanity.live!.enqueue(
-        encoder.encode(`id: ${++sanity.liveId}\ndata: ${JSON.stringify({tags})}\n\n`),
-      )
-    },
-  }
-
-  const stream = (signal?: AbortSignal | null) => {
-    let controller!: ReadableStreamDefaultController<Uint8Array>
-    const body = new ReadableStream<Uint8Array>({start: (c) => void (controller = c)})
-    signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
-    return {body, controller}
-  }
-
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: URL | string, init: RequestInit = {}) => {
-      const url = new URL(String(input))
-      const kind = url.pathname.split('/')[3]
-      if (kind === 'listen' || kind === 'live') {
-        const {body, controller} = stream(init.signal)
-        if (kind === 'listen') {
-          sanity.listenUrl = url
-          sanity.listen = controller
-        } else sanity.live = controller
-        return new Response(body)
-      }
-      const {query, params} = JSON.parse(String(init.body))
-      if (url.searchParams.get('perspective') === 'raw') {
-        if (query.startsWith('*[!(')) {
-          if (sanity.failRaw) return new Response('boom', {status: 500})
-          await sanity.gate
-        }
-      } else {
-        sanity.queries++
-        await sanity.queryGate
-      }
-      // Only published documents, so every perspective sees the same documents.
-      return Response.json({result: await runGroq(sanity.docs, query, params), syncTags: ['s1']})
-    }),
-  )
-  return sanity
-}
-
-function createHub(vars: Partial<PreviewHubEnv> = {}) {
-  const env: PreviewHubEnv = {
-    CF_VERSION_METADATA: {id: 'v1'},
-    SANITY_PROJECT_ID: 'p',
-    SANITY_DATASET: 'ds',
-    SANITY_API_VERSION: '2025-02-19',
-    SANITY_API_READ_TOKEN: 't',
-    PREVIEW_HUB: {
-      getByName: () => {
-        throw new Error('unused')
-      },
-    },
-    ...vars,
-  }
-  const hub = new PreviewHub({id: {name: 'drafts|v1'}, waitUntil: () => {}}, env)
-  const entry = async () => {
-    const response = await hub.fetch(new Request('https://hub/bench'))
-    const {keys} = (await response.json()) as {keys: {local: string; mismatches: number}[]}
-    return keys[0]
-  }
-  return {hub, entry}
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function until(check: () => Promise<boolean> | boolean, timeout = 5_000) {
-  const start = performance.now()
-  while (!(await check())) {
-    if (performance.now() - start > timeout) throw new Error('timed out')
-    await sleep(20)
-  }
-}
 
 /** Longer than the hub's verification delay (750 ms). */
 const VERIFY_WAIT = 1_000
@@ -294,18 +194,7 @@ describe('PreviewHub', () => {
   test('a long poll returns the changed results and labels, like a WebSocket push', async () => {
     const {sanity, hub} = setup()
     await hub.query(QUERY, {}, 'getPage')
-    const poll = async (after?: string) => {
-      const url = new URL('https://hub/events')
-      if (after) url.searchParams.set('after', after)
-      return (await (await hub.fetch(new Request(url))).json()) as {
-        cursor: string
-        events: {
-          keys: string[]
-          results?: Record<string, unknown>
-          labels?: Record<string, string[]>
-        }[]
-      }
-    }
+    const poll = (after?: string) => pollHub(hub, after)
     const {cursor} = await poll()
 
     // Two changes to the same query before the tab polls again.

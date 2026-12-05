@@ -1,6 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
-import {Mirror, baseId, parseTypeList} from './mirror'
+import {Mirror, MirrorBudgetError, baseId, parseTypeList, type RawFetchOptions} from './mirror'
 import {parseSse, type SseEvent} from './sse'
+import {parseRetryAfter, sameSecret, utf8Length} from './util'
 
 /**
  * Realtime preview hub (LF-INIT-20). One instance per preview perspective, addressed by name
@@ -22,6 +23,9 @@ import {parseSse, type SseEvent} from './sse'
  *   output gate holds a Durable Object's outgoing messages until its storage writes are
  *   confirmed, and with a durable log (`agents/streams`) every update reached the tab ~3 s late
  *   (2026-11-23).
+ * - Large datasets: when the mirror's bulk load exceeds its budget
+ *   (`PREVIEW_HUB_MIRROR_MAX_BYTES`), the hub runs refetch-only: no local evaluation, no `/listen`,
+ *   every change found by the Live Content API refetch (~1 s instead of ~50 ms).
  */
 
 type QueryParams = Record<string, unknown>
@@ -122,8 +126,65 @@ const MAX_PUSH_BYTES = 256_000
 /** Remote query labels kept per held query, and the longest accepted. */
 const MAX_LABELS_PER_QUERY = 32
 const MAX_LABEL_LENGTH = 2_000
+/**
+ * Pushed results in one message, in total; past this, further keys go without their result and
+ * the tab refetches them. A Live `restart` or a long catch-up can name hundreds of keys.
+ */
+const MAX_MESSAGE_PUSH_BYTES = 1_000_000
 /** An unsaved document larger than this is ignored; the saved draft still reaches the hub. */
 const MAX_OVERLAY_BYTES = 1_000_000
+/**
+ * An upstream stream that sends no byte for this long is taken as dead (a connection that died
+ * without closing) and reconnected. Sanity sends a `:` comment every 15 s on `/listen` and about
+ * every 30 s on the Live Content API when idle (HTTP API reference, 2026-12): three missed.
+ */
+const LISTENER_STALL_MS = 45_000
+const LIVE_STALL_MS = 90_000
+const STALL_CHECK_MS = 5_000
+/**
+ * The reconnect backoff starts over only after a connection lived this long: a stream that
+ * connects and fails at once keeps backing off (each Listener reconnect resets the whole mirror).
+ */
+const STABLE_CONNECTION_MS = 60_000
+const RECONNECT_MIN_MS = 1_000
+const RECONNECT_MAX_MS = 30_000
+/** Sanity queries and the mirror's bulk load are given up after this long. */
+const QUERY_TIMEOUT_MS = 30_000
+const BULK_TIMEOUT_MS = 60_000
+/**
+ * Refetches after a Live event run at most this many at a time (a `restart` names every held
+ * query). A Durable Object request keeps at most 6 outgoing connections open; the two upstream
+ * streams hold two.
+ */
+const REFETCH_CONCURRENCY = 4
+/**
+ * A refetch that fails with a 429, a 5xx, a timeout or a network error is retried this many times
+ * ({@link RETRY_BASE_DELAY_MS}, doubling, or the `Retry-After` Sanity sent), while the held result
+ * is still served. Only then is it dropped and its key published, so tabs refetch.
+ */
+const REFETCH_RETRIES = 3
+const RETRY_BASE_DELAY_MS = 1_000
+/** The longest `Retry-After` honoured; Sanity is not asked again before it passes. */
+const MAX_RETRY_AFTER_MS = 60_000
+/** A first read retries less, and waits at most this long in all: a page is waiting. */
+const LOAD_RETRIES = 2
+const LOAD_MAX_WAIT_MS = 2_000
+/**
+ * The hub closes each tab's socket after this long, plus up to {@link SOCKET_MAX_AGE_JITTER_MS}
+ * so tabs do not reconnect together. A tab resumes from its cursor on the same instance at no
+ * cost; after a deploy it lands on the new version's instance instead (a `reset`, a full refresh),
+ * so an old instance never keeps tabs for long.
+ */
+const SOCKET_MAX_AGE_MS = 15 * 60_000
+const SOCKET_MAX_AGE_JITTER_MS = 5 * 60_000
+/** Mirror change times older than this no longer matter to {@link SETTLE_MS} checks. */
+const CHANGED_AT_TTL_MS = 5 * 60_000
+
+/**
+ * Carries `PREVIEW_HUB_SECRET` from the site to the hub Worker. Must match `SECRET_HEADER` in
+ * `src/server/preview-hub.ts`.
+ */
+export const PREVIEW_HUB_SECRET_HEADER = 'x-preview-hub-secret'
 
 /** Cloudflare Worker bindings and vars for the preview hub worker. */
 export interface PreviewHubEnv {
@@ -142,6 +203,16 @@ export interface PreviewHubEnv {
    * Default `productVariant`; set to `""` to listen to every type.
    */
   PREVIEW_HUB_LISTEN_EXCLUDED_TYPES?: string
+  /**
+   * Budget in bytes for the mirror's bulk load (the JSON of every document it holds). Above it the
+   * hub runs refetch-only: no local evaluation. Default 16 MB (`16000000`); `0` for no limit.
+   */
+  PREVIEW_HUB_MIRROR_MAX_BYTES?: string
+  /**
+   * When set, every request must carry it in the `x-preview-hub-secret` header, or gets a 401.
+   * Pass the same value as `secret` to `createPreviewHubClient`.
+   */
+  PREVIEW_HUB_SECRET?: string
   PREVIEW_HUB: {
     getByName(name: string): {fetch(request: Request): Promise<Response>}
   }
@@ -154,18 +225,26 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #recentEvents: {at: number; tags: string[]}[] = []
   /** When each base ID last changed in the mirror: a `/listen` mutation or an unsaved edit. */
   #changedAt = new Map<string, number>()
-  #mirror = new Mirror((query, params) => this.#fetchRaw(query, params), {
+  #mirror = new Mirror((query, params, options) => this.#fetchRaw(query, params, options), {
     onDemandTypes: parseTypeList(this.env.PREVIEW_HUB_ON_DEMAND_TYPES),
     listenExcludedTypes: parseTypeList(this.env.PREVIEW_HUB_LISTEN_EXCLUDED_TYPES),
+    maxBytes: parseByteCount(this.env.PREVIEW_HUB_MIRROR_MAX_BYTES),
   })
+  /** Size of the mirror's last bulk load, or where it was given up. */
+  #mirrorBytes: number | null = null
   #lastMutationAt = 0
   #lastVerifyNote = ''
   /** Upstream stream health, for diagnostics. */
-  #streamStatus: Record<string, {connects: number; events: number; error: string}> = {}
+  #streamStatus: Record<
+    string,
+    {connects: number; events: number; stalls: number; skipped: number; error: string}
+  > = {}
   /** Base IDs mutated since the last local flush. */
   #editedDocs = new Set<string>()
 
   #upstream: AbortController | null = null
+  /** The `/listen` stream alone, stopped when the hub goes refetch-only. */
+  #listener: AbortController | null = null
   #lastEventId: string | null = null
   #idleTimer: ReturnType<typeof setInterval> | null = null
   #lastActive = Date.now()
@@ -193,6 +272,14 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     let labels = this.#labels.get(key)
     if (!labels) this.#labels.set(key, (labels = new Set()))
     if (labels.size < MAX_LABELS_PER_QUERY) labels.add(label)
+    if (this.#labels.size > MAX_ENTRIES * 2) this.#trimLabels()
+  }
+
+  /** Drop the labels of keys the hub no longer holds or loads. */
+  #trimLabels() {
+    for (const key of this.#labels.keys()) {
+      if (!this.#entries.has(key) && !this.#inflight.has(key)) this.#labels.delete(key)
+    }
   }
   /** Changes on every instance start, so a `Last-Event-ID` from before a restart is recognised. */
   #epoch = crypto.randomUUID().slice(0, 8)
@@ -209,7 +296,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#touch()
     this.#ensureUpstream()
     // Start loading the mirror on the first read, overlapping the network wait with the page.
-    if (!this.#mirror.loaded) void this.#mirror.ready().catch(() => {})
+    if (this.#mirror.state === 'idle') void this.#mirrorReady().catch(() => {})
     // Reads push verification back until the page load is over.
     if (this.#verifyPending.size) this.#scheduleVerify()
 
@@ -263,6 +350,17 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         polling: this.#polling,
         sockets: this.#sockets.size,
         mirror: this.#mirror.loaded,
+        mirrorState: this.#mirror.state,
+        mirrorBytes: this.#mirrorBytes,
+        mirrorMaxBytes: this.#mirror.maxBytes,
+        refetchOnly: this.#refetchOnly,
+        refetchRetrying: this.#retrying.size,
+        sanityPausedMs: Math.max(0, this.#sanityPausedUntil - Date.now()),
+        sizes: {
+          labels: this.#labels.size,
+          changedAt: this.#changedAt.size,
+          missing: this.#mirror.missingCount,
+        },
         lastLocalFlush: this.#lastLocalFlush,
         upstream: this.#streamStatus,
         lastVerifyNote: this.#lastVerifyNote,
@@ -271,7 +369,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     if (url.pathname === '/socket') return this.#socket(request)
     if (url.pathname === '/events') return this.#poll(request)
     if (url.pathname === '/overlay' && request.method === 'POST') {
-      const {document, seq} = (await request.json()) as {
+      const body = await request.text()
+      if (utf8Length(body) > MAX_OVERLAY_BYTES) return Response.json({applied: false})
+      const {document, seq} = JSON.parse(body) as {
         document: {_id: string; _type?: string}
         seq: number
       }
@@ -345,7 +445,21 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     // has no public URL, so a browser cannot send it.
     const edits = request.headers.get(LIVE_EDIT_HEADER) === '1'
     if (!edits) this.#sockets.add(server)
+    // Close it after a while so the tab reconnects (see SOCKET_MAX_AGE_MS). The Studio's edit
+    // socket too: its next edit goes as a POST while it reopens.
+    const expire = setTimeout(
+      () => {
+        try {
+          server.close(1000, 'Reconnect')
+        } catch {
+          // Already closed.
+        }
+        close()
+      },
+      SOCKET_MAX_AGE_MS + Math.random() * SOCKET_MAX_AGE_JITTER_MS,
+    )
     const close = () => {
+      clearTimeout(expire)
       this.#sockets.delete(server)
       this.#touch()
     }
@@ -368,7 +482,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
 
   /** An unsaved Studio edit sent over a live-edit socket: `{ document, seq }`, a draft. */
   async #receiveEdit(data: string) {
+    // A string's length never exceeds its UTF-8 size, so the cheap check goes first.
     if (data.length > MAX_OVERLAY_BYTES || this.#perspective !== 'drafts') return
+    if (utf8Length(data) > MAX_OVERLAY_BYTES) return
     try {
       const {document, seq} = JSON.parse(data) as {
         document?: {_id?: unknown; _type?: string}
@@ -429,14 +545,14 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
 
   async #load(key: string, query: string, params: QueryParams): Promise<unknown> {
     const startedAt = Date.now()
-    let response = await this.#fetchSanity(query, params)
+    let response = await this.#fetchSanityRetrying(query, params)
 
     // A Live event that arrived while this fetch was in flight may postdate its result.
     const missed = this.#recentEvents.some(
       (event) =>
         event.at >= startedAt && event.tags.some((tag) => response.syncTags?.includes(tag)),
     )
-    if (missed) response = await this.#fetchSanity(query, params)
+    if (missed) response = await this.#fetchSanityRetrying(query, params)
 
     await this.#store(key, query, params, response.result, response.syncTags)
     this.#verifyPending.add(key)
@@ -497,6 +613,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     for (const [key, entry] of oldest.slice(0, this.#entries.size - MAX_ENTRIES)) {
       this.#unindex(key, entry.tags)
       this.#entries.delete(key)
+      this.#labels.delete(key)
     }
   }
 
@@ -505,6 +622,40 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#chains[chain] = this.#chains[chain].then(task).catch((error) => {
       console.warn(`[preview-hub] ${chain} task failed`, error)
     })
+  }
+
+  /**
+   * Wait for the mirror's bulk load. Over its budget, the hub goes refetch-only and this returns
+   * `false` (now and until the hub next starts); other failures throw.
+   */
+  async #mirrorReady(): Promise<boolean> {
+    try {
+      await this.#mirror.ready()
+      return true
+    } catch (error) {
+      if (!(error instanceof MirrorBudgetError)) throw error
+      this.#goRefetchOnly(error)
+      return false
+    }
+  }
+
+  get #refetchOnly(): boolean {
+    return this.#mirror.state === 'over-budget'
+  }
+
+  /**
+   * The documents are too large to hold: stop `/listen` (nothing would apply its mutations) and
+   * leave every query to the Live API refetch. Entries stay `unknown`, so none is verified again.
+   * The load is tried again when the hub next starts after going idle.
+   */
+  #goRefetchOnly(error: MirrorBudgetError) {
+    if (this.#listener && !this.#listener.signal.aborted) {
+      console.warn('[preview-hub] mirror over budget; refetch only', error.message)
+      this.#listener.abort()
+    }
+    this.#mirrorBytes = error.bytes
+    this.#verifyPending.clear()
+    this.#restPending.clear()
   }
 
   /** Evaluate a query locally; `null` when the mirror cannot answer it. */
@@ -535,7 +686,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     // Experiment switch: `LOCAL_EVAL = "off"` keeps every query on the Live API refetch path.
     if ((this.env as {LOCAL_EVAL?: string}).LOCAL_EVAL === 'off') return
     const entry = this.#entries.get(key)
-    if (!entry || entry.local === 'ok') return
+    if (!entry || entry.local === 'ok' || this.#refetchOnly) return
     try {
       const local = await this.#evaluateLocal(entry)
       const matches = (await hashJson(local)) === entry.hash
@@ -559,6 +710,10 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         )
       }
     } catch (error) {
+      if (error instanceof MirrorBudgetError) {
+        this.#goRefetchOnly(error)
+        return
+      }
       markOff(entry)
       this.#lastVerifyNote = `${key} error ${String(error)}`.slice(0, 300)
       console.log('[preview-hub] local evaluation unsupported; refetch only', key, String(error))
@@ -643,15 +798,84 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     return this.#post(url, query, params)
   }
 
-  /** Raw perspective (published, drafts and versions as stored), for the mirror. */
-  async #fetchRaw(query: string, params: QueryParams = {}): Promise<unknown> {
+  /**
+   * {@link #fetchSanity} for a first read: retried on a 429, a 5xx or a network error, but only
+   * within {@link LOAD_MAX_WAIT_MS}, since a page waits on it.
+   */
+  async #fetchSanityRetrying(query: string, params: QueryParams): Promise<QueryResponse> {
+    let waited = 0
+    for (let attempt = 0; ; attempt++) {
+      const paused = this.#sanityPausedUntil - Date.now()
+      if (paused > 0) {
+        if (waited + paused > LOAD_MAX_WAIT_MS) throw new Error('Sanity asked the hub to wait')
+        waited += paused
+        await sleep(paused)
+      }
+      try {
+        return await this.#fetchSanity(query, params)
+      } catch (error) {
+        const delay = this.#retryDelay(error, attempt)
+        if (attempt >= LOAD_RETRIES || delay === null || waited + delay > LOAD_MAX_WAIT_MS) {
+          throw error
+        }
+        waited += delay
+        await sleep(delay)
+      }
+    }
+  }
+
+  /** Sanity answered 429 (or 503) with `Retry-After`: no request goes out before this. */
+  #sanityPausedUntil = 0
+
+  /**
+   * How long to wait before retrying a failed Sanity request, or `null` when retrying cannot help
+   * (a 4xx other than 429, the mirror's budget). Records a `Retry-After` for every request.
+   */
+  #retryDelay(error: unknown, attempt: number): number | null {
+    if (error instanceof MirrorBudgetError) return null
+    if (error instanceof SanityHttpError) {
+      if (error.status !== 429 && error.status < 500) return null
+      if (error.retryAfterMs !== null) {
+        const until = Date.now() + Math.min(error.retryAfterMs, MAX_RETRY_AFTER_MS)
+        this.#sanityPausedUntil = Math.max(this.#sanityPausedUntil, until)
+      }
+    }
+    return Math.max(RETRY_BASE_DELAY_MS * 2 ** attempt, this.#sanityPausedUntil - Date.now())
+  }
+
+  /**
+   * Raw perspective (published, drafts and versions as stored), for the mirror. With `maxBytes`
+   * (the bulk load), the body is measured as it arrives and given up past the budget, before it
+   * is parsed.
+   */
+  async #fetchRaw(
+    query: string,
+    params: QueryParams = {},
+    options?: RawFetchOptions,
+  ): Promise<unknown> {
     const url = this.#sanityUrl('query')
     url.searchParams.set('perspective', 'raw')
     url.searchParams.set('returnQuery', 'false')
-    return (await this.#post(url, query, params)).result
+    if (!options) return (await this.#post(url, query, params)).result
+    try {
+      const {result, bytes} = await this.#post(url, query, params, {
+        maxBytes: options.maxBytes || Infinity,
+        timeoutMs: BULK_TIMEOUT_MS,
+      })
+      this.#mirrorBytes = bytes ?? null
+      return result
+    } catch (error) {
+      if (error instanceof MirrorBudgetError) this.#mirrorBytes = error.bytes
+      throw error
+    }
   }
 
-  async #post(url: URL, query: string, params: QueryParams): Promise<QueryResponse> {
+  async #post(
+    url: URL,
+    query: string,
+    params: QueryParams,
+    options: {maxBytes?: number; timeoutMs?: number} = {},
+  ): Promise<QueryResponse & {bytes?: number}> {
     const response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -659,11 +883,18 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         'content-type': 'application/json',
       },
       body: JSON.stringify({query, params}),
+      signal: AbortSignal.timeout(options.timeoutMs ?? QUERY_TIMEOUT_MS),
     })
     if (!response.ok) {
-      throw new Error(`Sanity query failed: HTTP ${response.status} ${await response.text()}`)
+      throw new SanityHttpError(
+        response.status,
+        parseRetryAfter(response.headers.get('retry-after')),
+        (await response.text()).slice(0, 500),
+      )
     }
-    return response.json()
+    if (options.maxBytes === undefined) return response.json()
+    const {text, bytes} = await readLimited(response, options.maxBytes)
+    return {...(JSON.parse(text) as QueryResponse), bytes}
   }
 
   #sanityUrl(path: string): URL {
@@ -676,8 +907,12 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #ensureUpstream() {
     if (this.#upstream) return
     const controller = new AbortController()
+    const listener = new AbortController()
+    controller.signal.addEventListener('abort', () => listener.abort())
     this.#upstream = controller
-    void this.#followListener(controller.signal)
+    this.#listener = listener
+    // Refetch-only already (the mirror's load was given up): `/listen` would serve nothing.
+    if (!this.#refetchOnly) void this.#followListener(listener.signal)
     void this.#followLive(controller.signal)
 
     this.#idleTimer ??= setInterval(() => this.#checkIdle(), IDLE_CHECK_MS)
@@ -685,17 +920,41 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
 
   /**
    * Keep one Server-Sent Events stream from Sanity open until `signal` aborts, reconnecting with
-   * exponential backoff. `onEvent` returns `false` to drop the connection and reconnect.
+   * exponential backoff. `onEvent` returns `false` to drop the connection and reconnect; an event
+   * it fails on (malformed JSON) is skipped. A connection with no bytes for `stallMs`, keepalive
+   * comments included, is dropped and reconnected: a stream that died without closing would
+   * otherwise leave the hub serving stale results for good.
    */
   async #follow(
     name: string,
     signal: AbortSignal,
+    stallMs: number,
     connect: () => {url: URL; headers?: Record<string, string>},
     onEvent: (event: SseEvent) => boolean | void,
   ) {
-    let backoff = 1_000
-    const status = (this.#streamStatus[name] = {connects: 0, events: 0, error: ''})
+    let backoff = RECONNECT_MIN_MS
+    const status = (this.#streamStatus[name] = {
+      connects: 0,
+      events: 0,
+      stalls: 0,
+      skipped: 0,
+      error: '',
+    })
     while (!signal.aborted) {
+      const connection = new AbortController()
+      const abort = () => connection.abort()
+      signal.addEventListener('abort', abort)
+      let lastByteAt = Date.now()
+      let connectedAt = 0
+      let stalled = false
+      const watchdog = setInterval(
+        () => {
+          if (Date.now() - lastByteAt < stallMs) return
+          stalled = true
+          connection.abort()
+        },
+        Math.min(STALL_CHECK_MS, stallMs),
+      )
       try {
         status.connects++
         const {url, headers} = connect()
@@ -708,25 +967,45 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
             'accept-encoding': 'identity',
             ...headers,
           },
-          signal,
+          signal: connection.signal,
         })
         if (!response.ok || !response.body) {
           throw new Error(`HTTP ${response.status} ${(await response.text()).slice(0, 200)}`)
         }
-        backoff = 1_000
-        for await (const event of parseSse(response.body)) {
+        connectedAt = lastByteAt = Date.now()
+        for await (const event of parseSse(response.body, () => (lastByteAt = Date.now()))) {
           status.events++
           if (event.event === 'channelError') status.error = event.data.slice(0, 200)
-          if (onEvent(event) === false) break
+          let verdict: boolean | void
+          try {
+            verdict = onEvent(event)
+          } catch (error) {
+            status.skipped++
+            status.error = `skipped ${event.event} event: ${String(error)}`.slice(0, 200)
+            console.warn(`[preview-hub] ${name} event skipped`, error)
+            continue
+          }
+          if (verdict === false) break
         }
       } catch (error) {
         if (signal.aborted) return
-        status.error = String(error).slice(0, 200)
-        console.warn(`[preview-hub] ${name} stream failed`, error)
+        if (stalled) status.stalls++
+        status.error = stalled
+          ? `stalled: no bytes for ${stallMs / 1000} s`
+          : String(error).slice(0, 200)
+        console.warn(`[preview-hub] ${name} stream failed`, stalled ? status.error : error)
+      } finally {
+        clearInterval(watchdog)
+        signal.removeEventListener('abort', abort)
+        // Release the connection after a clean end or a dropped stream.
+        connection.abort()
       }
       if (signal.aborted) return
-      await new Promise((resolve) => setTimeout(resolve, backoff))
-      backoff = Math.min(backoff * 2, 30_000)
+      if (connectedAt && Date.now() - connectedAt >= STABLE_CONNECTION_MS) {
+        backoff = RECONNECT_MIN_MS
+      }
+      await sleep(backoff)
+      backoff = Math.min(backoff * 2, RECONNECT_MAX_MS)
     }
   }
 
@@ -736,6 +1015,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     return this.#follow(
       'Listener',
       signal,
+      LISTENER_STALL_MS,
       () => {
         const url = this.#sanityUrl('listen')
         url.searchParams.set('query', this.#mirror.listenQuery)
@@ -778,6 +1058,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     return this.#follow(
       'Live Content API',
       signal,
+      LIVE_STALL_MS,
       () => {
         const url = this.#sanityUrl('live/events')
         url.searchParams.set('includeDrafts', 'true')
@@ -794,7 +1075,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         } else if (event.event === 'restart') {
           // The API lost track of what changed: refetch everything held.
           this.#onTags([...this.#byTag.keys()])
-        } else if (event.event === 'reconnect') {
+        } else if (event.event === 'reconnect' || event.event === 'goaway') {
+          // `goaway`: Sanity refused the connection (a connection limit, or shutting down).
           return false
         }
       },
@@ -809,7 +1091,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   async #applyOverlay(doc: {_id: string; _type?: string}, seq: number): Promise<boolean> {
     this.#touch()
     this.#ensureUpstream()
-    await this.#mirror.ready()
+    // Refetch-only: there is no mirror to show the edit in; the saved draft still arrives.
+    if (!(await this.#mirrorReady())) return false
     if (!this.#mirror.overlay(doc, seq)) return false
     this.#lastMutationAt = Date.now()
     this.#changedAt.set(baseId(doc._id), this.#lastMutationAt)
@@ -902,44 +1185,82 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     const keys = new Set<string>()
     for (const tag of tags) for (const key of this.#byTag.get(tag) ?? []) keys.add(key)
     if (!keys.size) return
+    await this.#refetch([...keys], 0)
+  }
 
+  /** Keys with a failed refetch waiting to be retried (see {@link REFETCH_RETRIES}). */
+  #retrying = new Set<string>()
+
+  /**
+   * Refetch held results from Sanity, {@link REFETCH_CONCURRENCY} at a time, and publish the ones
+   * that changed. A failure that may pass is retried later while the held result is still served;
+   * `attempt` counts the tries so far.
+   */
+  async #refetch(keys: string[], attempt: number) {
     // Every matching result is refetched, locally evaluated or not. In production `/listen`
     // events sometimes reach the hub late (2026-11-23), so this refetch is what bounds an
     // update at ~1.4 s when the fast path is held up.
     const changed: string[] = []
-    await Promise.all(
-      [...keys].map(async (key) => {
-        const entry = this.#entries.get(key)
-        if (!entry) return
-        // The refetch lacks unsaved edits; applying it would flicker the page back mid-typing.
-        if (entry.local === 'ok' && this.#mirror.overlaid(entry.docs)) return
-        try {
-          const startedAt = Date.now()
-          const response = await this.#fetchSanity(entry.query, entry.params)
-          // The mirror moved on while Sanity answered, or just before: its local result, already
-          // pushed, is newer than Sanity's answer. Ask Sanity again once the documents settle.
-          if (entry.local === 'ok' && this.#changedSince(entry.docs, startedAt - SETTLE_MS)) {
-            this.#refetchLater(entry.tags)
-            return
-          }
-          const didChange = await this.#store(
-            key,
-            entry.query,
-            entry.params,
-            response.result,
-            response.syncTags,
-          )
-          if (didChange) changed.push(key)
-        } catch (error) {
-          // Drop the entry so the next read refetches instead of serving stale data.
-          console.warn('[preview-hub] refetch failed', key, error)
-          this.#unindex(key, entry.tags)
-          this.#entries.delete(key)
-          changed.push(key)
+    const failed: string[] = []
+    const paused: string[] = []
+    let delay = 0
+    await eachLimited(keys, REFETCH_CONCURRENCY, async (key) => {
+      const entry = this.#entries.get(key)
+      if (!entry) return
+      // A retry is already due, and will fetch the latest result.
+      if (attempt === 0 && this.#retrying.has(key)) return
+      // The refetch lacks unsaved edits; applying it would flicker the page back mid-typing.
+      if (entry.local === 'ok' && this.#mirror.overlaid(entry.docs)) return
+      // Sanity asked for a pause (429): wait it out without a request, and without a try.
+      const wait = this.#sanityPausedUntil - Date.now()
+      if (wait > 0) {
+        paused.push(key)
+        delay = Math.max(delay, wait)
+        return
+      }
+      try {
+        const startedAt = Date.now()
+        const response = await this.#fetchSanity(entry.query, entry.params)
+        // The mirror moved on while Sanity answered, or just before: its local result, already
+        // pushed, is newer than Sanity's answer. Ask Sanity again once the documents settle.
+        if (entry.local === 'ok' && this.#changedSince(entry.docs, startedAt - SETTLE_MS)) {
+          this.#refetchLater(entry.tags)
+          return
         }
-      }),
-    )
+        const didChange = await this.#store(
+          key,
+          entry.query,
+          entry.params,
+          response.result,
+          response.syncTags,
+        )
+        if (didChange) changed.push(key)
+      } catch (error) {
+        const retryIn = this.#retryDelay(error, attempt)
+        if (retryIn !== null && attempt < REFETCH_RETRIES) {
+          console.warn('[preview-hub] refetch failed; retrying', key, String(error))
+          failed.push(key)
+          delay = Math.max(delay, retryIn)
+          return
+        }
+        // Drop the entry so the next read refetches instead of serving stale data.
+        console.warn('[preview-hub] refetch failed', key, error)
+        this.#unindex(key, entry.tags)
+        this.#entries.delete(key)
+        changed.push(key)
+      }
+    })
+    if (paused.length) this.#retryLater(paused, attempt, delay)
+    if (failed.length) this.#retryLater(failed, attempt + 1, delay)
     await this.#publish(changed, 'sweep')
+  }
+
+  #retryLater(keys: string[], attempt: number, delay: number) {
+    for (const key of keys) this.#retrying.add(key)
+    setTimeout(() => {
+      for (const key of keys) this.#retrying.delete(key)
+      this.#queue('sweep', () => this.#refetch(keys, attempt))
+    }, delay)
   }
 
   /** Whether any of these base IDs changed in the mirror after `since`. */
@@ -973,7 +1294,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     }
     const message = JSON.stringify({
       cursor: `${this.#epoch}:${seq}`,
-      events: [{...chunk, ...this.#payload(changed)}],
+      events: [{...chunk, ...this.#payload(changed, {bytes: MAX_MESSAGE_PUSH_BYTES})}],
     })
     for (const socket of this.#sockets) {
       try {
@@ -985,8 +1306,15 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     for (const wake of [...this.#waiters]) wake()
   }
 
-  /** The current results (under {@link MAX_PUSH_BYTES}) and labels of changed keys. */
-  #payload(keys: string[]): Required<Pick<PreviewInvalidation, 'results' | 'labels'>> {
+  /**
+   * The current results (each under {@link MAX_PUSH_BYTES}) and labels of changed keys. Results
+   * are taken out of `budget`, shared by the events of one message; a key it has no room for goes
+   * without its result, and the tab refetches it.
+   */
+  #payload(
+    keys: string[],
+    budget: {bytes: number},
+  ): Required<Pick<PreviewInvalidation, 'results' | 'labels'>> {
     const results: Record<string, unknown> = {}
     const labels: Record<string, string[]> = {}
     for (const key of keys) {
@@ -994,8 +1322,10 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       if (names?.size) labels[key] = [...names]
       const entry = this.#entries.get(key)
       if (!entry) continue
-      const json = JSON.stringify(entry.result ?? null)
-      if (json.length <= MAX_PUSH_BYTES) results[key] = entry.result ?? null
+      const bytes = utf8Length(JSON.stringify(entry.result ?? null))
+      if (bytes > MAX_PUSH_BYTES || bytes > budget.bytes) continue
+      results[key] = entry.result ?? null
+      budget.bytes -= bytes
     }
     return {results, labels}
   }
@@ -1008,11 +1338,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #withPayloads(message: EventsMessage): EventsMessage {
     const seen = new Set<string>()
     const events: PreviewInvalidation[] = []
+    // From the newest event back, so the budget goes to the latest changes first.
+    const budget = {bytes: MAX_MESSAGE_PUSH_BYTES}
     for (let i = message.events.length - 1; i >= 0; i--) {
       const event = message.events[i]
       const keys = event.keys.filter((key) => !seen.has(key))
       for (const key of keys) seen.add(key)
-      events.unshift({...event, ...this.#payload(keys)})
+      events.unshift({...event, ...this.#payload(keys, budget)})
     }
     return {...message, events}
   }
@@ -1022,12 +1354,18 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   }
 
   #checkIdle() {
-    if (this.#polling > 0 || this.#sockets.size > 0 || Date.now() - this.#lastActive < IDLE_MS) {
+    const now = Date.now()
+    for (const [id, at] of this.#changedAt) {
+      if (now - at > CHANGED_AT_TTL_MS) this.#changedAt.delete(id)
+    }
+    this.#trimLabels()
+    if (this.#polling > 0 || this.#sockets.size > 0 || now - this.#lastActive < IDLE_MS) {
       return
     }
 
     this.#upstream?.abort()
     this.#upstream = null
+    this.#listener = null
     if (this.#idleTimer) clearInterval(this.#idleTimer)
     this.#idleTimer = null
     this.#entries.clear()
@@ -1101,6 +1439,71 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Run `task` over `items`, at most `limit` at a time. */
+async function eachLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>) {
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) await task(items[next++])
+  }
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, worker))
+}
+
+/** A non-2xx answer from Sanity's query API. */
+class SanityHttpError extends Error {
+  readonly status: number
+  /** From `Retry-After`, or `null` when absent. */
+  readonly retryAfterMs: number | null
+  constructor(status: number, retryAfterMs: number | null, body: string) {
+    super(`Sanity query failed: HTTP ${status} ${body}`)
+    this.name = 'SanityHttpError'
+    this.status = status
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+/** A byte count from a Worker var; unset or not a number → `undefined` (the default applies). */
+function parseByteCount(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const bytes = Number(value)
+  return Number.isFinite(bytes) ? bytes : undefined
+}
+
+/**
+ * Read a response body as text, giving up with {@link MirrorBudgetError} once it passes
+ * `maxBytes` (or announces more in `content-length`), before the whole body is held.
+ */
+async function readLimited(
+  response: Response,
+  maxBytes: number,
+): Promise<{text: string; bytes: number}> {
+  const announced = Number(response.headers.get('content-length'))
+  if (announced > maxBytes) {
+    await response.body?.cancel()
+    throw new MirrorBudgetError(announced, maxBytes)
+  }
+  if (!response.body) return {text: await response.text(), bytes: 0}
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const parts: string[] = []
+  let bytes = 0
+  while (true) {
+    const {done, value} = await reader.read()
+    if (done) break
+    bytes += value.byteLength
+    if (bytes > maxBytes) {
+      await reader.cancel()
+      throw new MirrorBudgetError(bytes, maxBytes)
+    }
+    parts.push(decoder.decode(value, {stream: true}))
+  }
+  parts.push(decoder.decode())
+  return {text: parts.join(''), bytes}
+}
+
 async function sha256Hex(input: string): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)),
@@ -1143,9 +1546,18 @@ const PERSPECTIVE_HEADER = 'x-preview-perspective'
  * hub for the request's perspective with `getByName()` here, inside this Worker, so the instance
  * can read its perspective from `ctx.id.name`. Through Vite dev's platform proxy, a Durable
  * Object stub reached directly from the storefront arrives without its name.
+ *
+ * With `PREVIEW_HUB_SECRET` set, a request without it in {@link PREVIEW_HUB_SECRET_HEADER} gets a
+ * 401: a second line of defence should the Worker ever get a public route.
  */
 export default {
-  fetch(request: Request, env: PreviewHubEnv) {
+  async fetch(request: Request, env: PreviewHubEnv): Promise<Response> {
+    if (
+      env.PREVIEW_HUB_SECRET &&
+      !(await sameSecret(request.headers.get(PREVIEW_HUB_SECRET_HEADER), env.PREVIEW_HUB_SECRET))
+    ) {
+      return new Response('Unauthorized', {status: 401})
+    }
     const perspective = request.headers.get(PERSPECTIVE_HEADER) ?? 'drafts'
     if (!/^[\w.,-]{1,256}$/.test(perspective) || ['raw', 'published'].includes(perspective)) {
       return new Response('Invalid perspective', {status: 400})

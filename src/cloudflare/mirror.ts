@@ -35,7 +35,58 @@ export interface MirrorOptions {
    * the mirror could not keep them current. Defaults to {@link DEFAULT_LISTEN_EXCLUDED_TYPES}.
    */
   listenExcludedTypes?: string[]
+  /**
+   * The bulk load is given up above this many bytes of JSON, and the mirror stays empty
+   * ({@link Mirror.state} `over-budget`): the hub then answers from Sanity alone. Defaults to
+   * {@link DEFAULT_MAX_BYTES}; `0` or less means no limit.
+   */
+  maxBytes?: number
 }
+
+/**
+ * Default budget for the bulk load. A Worker isolate has 128 MB, shared by the Durable Objects it
+ * hosts, and parsed documents take several times their JSON size: 16 MB of JSON leaves room for
+ * the views, held results and a second perspective instance in the same isolate.
+ */
+export const DEFAULT_MAX_BYTES = 16_000_000
+
+/**
+ * Thrown by the raw fetch when the bulk load would exceed the mirror's budget. `bytes` is how much
+ * had arrived when the load was given up (or the announced `content-length`).
+ */
+export class MirrorBudgetError extends Error {
+  readonly bytes: number
+  readonly maxBytes: number
+  constructor(bytes: number, maxBytes: number) {
+    super(`Mirror bulk load exceeds ${maxBytes} bytes (${bytes} read)`)
+    this.name = 'MirrorBudgetError'
+    this.bytes = bytes
+    this.maxBytes = maxBytes
+  }
+}
+
+/**
+ * Options for the bulk load's raw fetch: give up (with {@link MirrorBudgetError}) above
+ * `maxBytes` (`0`: no limit).
+ */
+export interface RawFetchOptions {
+  maxBytes?: number
+}
+
+export type RawFetch = (
+  query: string,
+  params?: QueryParams,
+  options?: RawFetchOptions,
+) => Promise<unknown>
+
+/** `idle` before the first load, `over-budget` when the bulk load was given up. */
+export type MirrorState = 'idle' | 'loading' | 'loaded' | 'over-budget'
+
+/**
+ * Base IDs remembered as missing. String params (a slug, a search term) land here too, so the set
+ * is cleared when it grows past this; a cleared name costs one more fetch when it is next seen.
+ */
+const MAX_MISSING = 10_000
 
 /** Parse a comma-separated type list (a Worker var). Unset → `undefined`, so defaults apply. */
 export function parseTypeList(value: string | undefined): string[] | undefined {
@@ -84,18 +135,18 @@ export class Mirror {
   #trees = new Map<string, {tree: ExprNode; indexes: IndexSpec[]}>()
   #views = new Map<string, View>()
   #ready: Promise<void> | null = null
-  #fetchRaw: (query: string, params?: QueryParams) => Promise<unknown>
+  #fetchRaw: RawFetch
   #loaded = false
+  #maxBytes: number
+  #overBudget: MirrorBudgetError | null = null
   #onDemandTypes: Set<string>
   #baseQuery: string
   /** `/listen` filter: everything the mirror can hold. */
   readonly listenQuery: string
 
-  constructor(
-    fetchRaw: (query: string, params?: QueryParams) => Promise<unknown>,
-    options: MirrorOptions = {},
-  ) {
+  constructor(fetchRaw: RawFetch, options: MirrorOptions = {}) {
     this.#fetchRaw = fetchRaw
+    this.#maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
     const excluded = options.listenExcludedTypes ?? DEFAULT_LISTEN_EXCLUDED_TYPES
     this.#onDemandTypes = new Set([
       ...(options.onDemandTypes ?? DEFAULT_ON_DEMAND_TYPES),
@@ -113,15 +164,38 @@ export class Mirror {
     return this.#loaded
   }
 
-  /** Load every document not of an on-demand type once. Concurrent callers share one load. */
+  get state(): MirrorState {
+    if (this.#overBudget) return 'over-budget'
+    if (this.#loaded) return 'loaded'
+    return this.#ready ? 'loading' : 'idle'
+  }
+
+  /** The bulk load's budget in bytes (`0`: none). */
+  get maxBytes(): number {
+    return this.#maxBytes > 0 ? this.#maxBytes : 0
+  }
+
+  /** Why the bulk load was given up, while {@link state} is `over-budget`. */
+  get overBudget(): MirrorBudgetError | null {
+    return this.#overBudget
+  }
+
+  /**
+   * Load every document not of an on-demand type once. Concurrent callers share one load. Over
+   * the budget, this and every later call reject with {@link MirrorBudgetError} until
+   * {@link clear}: the load is not retried on each evaluation.
+   */
   ready(): Promise<void> {
+    if (this.#overBudget) return Promise.reject(this.#overBudget)
     this.#ready ??= (async () => {
-      const docs = (await this.#fetchRaw(this.#baseQuery)) as Doc[]
+      // Always with options, so the fetch measures the load (`0`: no limit).
+      const docs = (await this.#fetchRaw(this.#baseQuery, {}, {maxBytes: this.maxBytes})) as Doc[]
       for (const doc of docs) this.#put(doc)
       this.#views.clear()
       this.#loaded = true
     })().catch((error) => {
       this.#ready = null
+      if (error instanceof MirrorBudgetError) this.#overBudget = error
       throw error
     })
     return this.#ready
@@ -136,6 +210,7 @@ export class Mirror {
     this.#views.clear()
     this.#ready = null
     this.#loaded = false
+    this.#overBudget = null
   }
 
   /** Fetch the published and draft variants of any base IDs the mirror lacks. */
@@ -152,6 +227,7 @@ export class Mirror {
       this.#put(doc)
       if (this.#onDemand(doc._type)) this.#tracked.add(base)
     }
+    if (this.#missing.size > MAX_MISSING) this.#missing.clear()
     for (const id of wanted) if (!found.has(id)) this.#missing.add(id)
     for (const base of found) this.#refresh(base)
   }
@@ -204,6 +280,11 @@ export class Mirror {
       expired.push(base)
     }
     return expired
+  }
+
+  /** Base IDs remembered as missing (bounded by {@link MAX_MISSING}). */
+  get missingCount(): number {
+    return this.#missing.size
   }
 
   get overlayCount(): number {

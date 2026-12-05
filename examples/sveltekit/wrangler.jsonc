@@ -1,0 +1,22 @@
+// The storefront Worker. `vite build` (adapter-cloudflare) writes the deployable config next to the
+// build output; `wrangler deploy` picks it up from `.wrangler/deploy`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-sveltekit",
+  "compatibility_date": "2026-11-01",
+  // `@sanity/sveltekit`'s `handlePreviewMode` imports `node:crypto`.
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [
+    // Short `/p/<code>` preview links. Replace the id with your namespace's
+    // (`wrangler kv namespace create PREVIEW_LINKS`).
+    {"binding": "PREVIEW_LINKS", "id": "00000000000000000000000000000000"},
+  ],
+  // The realtime preview hub Worker (`workers/preview-hub`). Deploy it first.
+  "services": [{"binding": "PREVIEW_HUB", "service": "example-preview-hub"}],
+  // Non-secret config. Set the secrets with `wrangler secret put` (and in `.dev.vars` for dev):
+  // SANITY_API_READ_TOKEN, SANITY_PREVIEW_SECRET.
+  "vars": {
+    "SANITY_PROJECT_ID": "your-project-id",
+    "SANITY_DATASET": "production",
+  },
+}

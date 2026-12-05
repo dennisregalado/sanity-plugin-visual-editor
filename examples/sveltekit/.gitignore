@@ -1,0 +1,9 @@
+node_modules
+/.svelte-kit
+/.wrangler
+/build
+/workers/preview-hub/dist
+.env
+.env.*
+!.env.example
+.dev.vars

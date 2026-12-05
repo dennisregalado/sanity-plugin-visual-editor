@@ -1,0 +1,23 @@
+// The realtime preview hub. No public URL: the storefront reaches it through its `PREVIEW_HUB`
+// service binding. Deploy it before the storefront: `wrangler deploy -c workers/preview-hub/wrangler.jsonc`.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "example-preview-hub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "durable_objects": {
+    "bindings": [{"name": "PREVIEW_HUB", "class_name": "PreviewHub"}],
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["PreviewHub"]}],
+  "version_metadata": {"binding": "CF_VERSION_METADATA"},
+  // Set the read token with `wrangler secret put SANITY_API_READ_TOKEN -c workers/preview-hub/wrangler.jsonc`.
+  "vars": {
+    "SANITY_PROJECT_ID": "your-project-id",
+    "SANITY_DATASET": "production",
+    "SANITY_API_VERSION": "2025-02-19",
+    // Optional, comma-separated (see the README): types kept out of the hub's bulk load and listen stream.
+    // "PREVIEW_HUB_ON_DEMAND_TYPES": "product,productVariant",
+    // "PREVIEW_HUB_LISTEN_EXCLUDED_TYPES": "productVariant",
+  },
+}

@@ -1,0 +1,10 @@
+// `next dev`'s bindings (`initOpenNextCloudflareForDev` in `next.config.ts`): the same service
+// binding, reaching the hub that `wrangler dev` runs alongside.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-next-dev",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [{"binding": "PREVIEW_LINKS", "id": "00000000000000000000000000000000"}],
+  "services": [{"binding": "PREVIEW_HUB", "service": "example-preview-hub"}],
+}

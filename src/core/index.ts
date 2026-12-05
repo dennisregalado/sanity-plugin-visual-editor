@@ -1,9 +1,118 @@
-export * from './link-search'
-export * from './perspective'
-export * from './paths'
-export * from './preview-links'
-export * from './protocol'
-export * from './data'
-export * from './page-documents'
-export * from './sanity-node'
-export * from './node-labels'
+/**
+ * The root entry: annotations for click-to-edit (`sanityAttr`, `createSanityAttr`) and the
+ * constants, types and helpers the other entries share. Listed by name, so nothing becomes public
+ * by accident: add an export here deliberately.
+ */
+export {
+  ROUTE_KIND,
+  searchKinds,
+  type SearchConfig,
+  type SearchDocumentType,
+  type SearchKind,
+  type SearchKindOption,
+  type SearchRoute,
+} from './link-search'
+export {
+  DRAFTS,
+  PERSPECTIVE_COOKIE,
+  PUBLISHED,
+  RELEASES_QUERY,
+  RELEASE_TYPES,
+  activeReleases,
+  isScheduledDraft,
+  parsePerspective,
+  perspectiveStack,
+  perspectiveTone,
+  releaseIdOf,
+  releaseTone,
+  selectionOf,
+  serializePerspective,
+  sortReleases,
+  type PreviewPerspective,
+  type ReleaseDocument,
+  type ReleaseType,
+} from './perspective'
+export {isSameOriginPath, sameOriginPath} from './paths'
+export {
+  MIN_LINK_TTL_SECONDS,
+  PREVIEW_LINK_CODE_LENGTH,
+  PREVIEW_LINK_KEY_PREFIX,
+  PREVIEW_LINK_ROUTE,
+  PREVIEW_LINK_TTL_SECONDS,
+  assertLinkTtl,
+  createPreviewLink,
+  generatePreviewLinkCode,
+  isPreviewLinkCode,
+  kvStore,
+  memoryStore,
+  normalizePreviewPathname,
+  parsePreviewLinkValue,
+  previewLinkExpiry,
+  previewLinkKey,
+  type KVNamespaceLike,
+  type PreviewLinkStore,
+  type PreviewLinkValue,
+} from './preview-links'
+export {
+  DEFAULT_VISUAL_EDITOR_TOOL,
+  MAX_DESCRIBE_NODES,
+  PREVIEW_BAR_CONTEXT_PARAM,
+  PREVIEW_BAR_FRAME_NAME,
+  PREVIEW_BAR_HEIGHT,
+  PREVIEW_BAR_POSITION_PARAM,
+  PREVIEW_BAR_ROUTE,
+  PREVIEW_PANEL_MIN_PAGE_WIDTH,
+  STUDIO_PREVIEW_PARAM,
+  isInspectorShortcut,
+  isPreviewBarFrame,
+  isPreviewBarMessage,
+  readPreviewBarContext,
+  readPreviewBarPosition,
+  type PaneSide,
+  type PreviewBarContext,
+  type PreviewBarDocument,
+  type PreviewBarMessage,
+  type PreviewBarPosition,
+  type PreviewBarSelection,
+  type PreviewBarViewport,
+} from './protocol'
+export {type PreviewBarBrand, type PreviewBarData, type PreviewLinkErrorData} from './data'
+export {
+  findPageDocumentRule,
+  matchRoute,
+  type DocumentResolverContext,
+  type PageDocument,
+  type PageDocumentRule,
+} from './page-documents'
+export {
+  MAX_EDIT_PATH_LENGTH,
+  SANITY_NODE_ATTRIBUTE,
+  createSanityAttr,
+  describeSanityPath,
+  encodeSanityNode,
+  humanizeFieldName,
+  matchFocusedNodes,
+  parseSanityNode,
+  publishedDocumentId,
+  sanityAttr,
+  studioPathToString,
+  toPanePath,
+  toStudioPath,
+  toUrlPath,
+  type SanityAttrDocument,
+  type SanityAttrOptions,
+  type SanityAttrPath,
+  type SanityDataAttribute,
+  type SanityNode,
+  type StudioPath,
+  type StudioPathSegment,
+} from './sanity-node'
+export {
+  clientDocumentFetcher,
+  createNodeDescriber,
+  describePath,
+  type DocumentFetcher,
+  type LabelSchema,
+  type LabelSchemaType,
+  type NodeLabel,
+} from './node-labels'

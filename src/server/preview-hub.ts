@@ -8,6 +8,44 @@ const HUB_ORIGIN = 'https://preview-hub.internal'
 const PERSPECTIVE_HEADER = 'x-preview-perspective'
 /** Must match `LIVE_EDIT_HEADER` in the preview hub worker. */
 const LIVE_EDIT_HEADER = 'x-live-edit'
+/** Must match `PREVIEW_HUB_SECRET_HEADER` in the preview hub worker. */
+const SECRET_HEADER = 'x-preview-hub-secret'
+/** `query()` and `overlay()` give up after this long by default. */
+export const PREVIEW_HUB_TIMEOUT_MS = 10_000
+
+/**
+ * Why a call to the preview hub failed: `timeout` (no answer within the timeout), `http` (the hub
+ * answered with an error status, `status`; 401 when the shared secret does not match) or
+ * `network` (the service binding failed, or the answer was not JSON). A site can catch it and read
+ * from Sanity directly instead.
+ */
+export class PreviewHubError extends Error {
+  readonly code: 'timeout' | 'http' | 'network'
+  readonly status?: number
+  constructor(
+    message: string,
+    code: 'timeout' | 'http' | 'network',
+    options: {status?: number; cause?: unknown} = {},
+  ) {
+    super(message, {cause: options.cause})
+    this.name = 'PreviewHubError'
+    this.code = code
+    this.status = options.status
+  }
+}
+
+export interface PreviewHubClientOptions {
+  /**
+   * The hub Worker's `PREVIEW_HUB_SECRET`, sent on every call. A function is called for each
+   * call, so it can read a per-request environment; returning `undefined` sends none.
+   */
+  secret?: string | (() => string | undefined)
+  /**
+   * Milliseconds before `query()` and `overlay()` give up with a {@link PreviewHubError}
+   * (`code: 'timeout'`). Default {@link PREVIEW_HUB_TIMEOUT_MS}.
+   */
+  timeoutMs?: number
+}
 
 /** Minimal Cloudflare Worker `Fetcher` shape (no `@cloudflare/workers-types` required). */
 export type PreviewHubFetcher = {
@@ -42,57 +80,117 @@ export interface PreviewHub {
 }
 
 /**
- * Wraps a Cloudflare service binding (`env.PREVIEW_HUB`) into typed `previewHub(client)` and
- * `hubFor(name)` helpers.
+ * POST JSON to the hub and read the JSON answer within `timeoutMs`. Every failure is a
+ * {@link PreviewHubError}.
  */
-export function createPreviewHubClient(getService: () => PreviewHubFetcher | undefined) {
+async function callHub<T>(
+  service: PreviewHubFetcher,
+  path: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new PreviewHubError(`Preview hub: no answer within ${timeoutMs} ms`, 'timeout'))
+    }, timeoutMs)
+  })
+  const call = (async () => {
+    let response: Response
+    try {
+      response = await service.fetch(`${HUB_ORIGIN}${path}`, {
+        method: 'POST',
+        headers: {'content-type': 'application/json', ...headers},
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      })
+    } catch (error) {
+      throw new PreviewHubError(`Preview hub: ${String(error)}`, 'network', {cause: error})
+    }
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new PreviewHubError(
+        `Preview hub: HTTP ${response.status} ${text.slice(0, 500)}`.trim(),
+        'http',
+        {status: response.status},
+      )
+    }
+    try {
+      return (await response.json()) as T
+    } catch (error) {
+      throw new PreviewHubError('Preview hub: invalid JSON answer', 'network', {cause: error})
+    }
+  })()
+  try {
+    return await Promise.race([call, timeout])
+  } finally {
+    clearTimeout(timer)
+    // The losing promise's rejection is handled here, so it is never reported as unhandled.
+    call.catch(() => {})
+  }
+}
+
+/**
+ * Wraps a Cloudflare service binding (`env.PREVIEW_HUB`) into typed `previewHub(client)` and
+ * `hubFor(name)` helpers. `options.secret` is sent on every call when the hub Worker sets
+ * `PREVIEW_HUB_SECRET`; `query()` and `overlay()` throw {@link PreviewHubError}.
+ */
+export function createPreviewHubClient(
+  getService: () => PreviewHubFetcher | undefined,
+  options: PreviewHubClientOptions = {},
+) {
+  const timeoutMs = options.timeoutMs ?? PREVIEW_HUB_TIMEOUT_MS
+
   function hubFor(name: string): PreviewHub | null {
     const service = getService()
     if (!service) return null
     // `raw` and `published` are not preview perspectives; never give them a hub.
     if (name === 'raw' || name === 'published') return null
 
+    /** The perspective and, when configured, the shared secret, plus `extra`. */
+    const headers = (extra: Record<string, string> = {}): Record<string, string> => {
+      const secret = typeof options.secret === 'function' ? options.secret() : options.secret
+      return {...extra, [PERSPECTIVE_HEADER]: name, ...(secret ? {[SECRET_HEADER]: secret} : {})}
+    }
+
     return {
       async query<T>(query: string, params: Record<string, unknown> = {}, label?: string) {
-        const response = await service.fetch(`${HUB_ORIGIN}/query`, {
-          method: 'POST',
-          headers: {'content-type': 'application/json', [PERSPECTIVE_HEADER]: name},
-          body: JSON.stringify({query, params, label}),
-        })
-        if (!response.ok) {
-          throw new Error(`Preview hub: HTTP ${response.status} ${await response.text()}`)
-        }
-        const {result} = (await response.json()) as {result: T}
+        const {result} = await callHub<{result: T}>(
+          service,
+          '/query',
+          headers(),
+          {query, params, label},
+          timeoutMs,
+        )
         return result
       },
       debug(pathAndSearch) {
-        return service.fetch(`${HUB_ORIGIN}${pathAndSearch}`, {
-          headers: {[PERSPECTIVE_HEADER]: name},
-        })
+        return service.fetch(`${HUB_ORIGIN}${pathAndSearch}`, {headers: headers()})
       },
       async overlay(document, seq) {
-        const response = await service.fetch(`${HUB_ORIGIN}/overlay`, {
-          method: 'POST',
-          headers: {'content-type': 'application/json', [PERSPECTIVE_HEADER]: name},
-          body: JSON.stringify({document, seq}),
-        })
-        if (!response.ok) throw new Error(`Preview hub: HTTP ${response.status}`)
-        return ((await response.json()) as {applied: boolean}).applied
+        const {applied} = await callHub<{applied: boolean}>(
+          service,
+          '/overlay',
+          headers(),
+          {document, seq},
+          timeoutMs,
+        )
+        return applied
       },
       events(search, signal) {
-        return service.fetch(`${HUB_ORIGIN}/events${search}`, {
-          headers: {[PERSPECTIVE_HEADER]: name},
-          signal,
-        })
+        return service.fetch(`${HUB_ORIGIN}/events${search}`, {headers: headers(), signal})
       },
       socket(search) {
         return service.fetch(`${HUB_ORIGIN}/socket${search}`, {
-          headers: {upgrade: 'websocket', [PERSPECTIVE_HEADER]: name},
+          headers: headers({upgrade: 'websocket'}),
         })
       },
       editSocket() {
         return service.fetch(`${HUB_ORIGIN}/socket`, {
-          headers: {upgrade: 'websocket', [PERSPECTIVE_HEADER]: name, [LIVE_EDIT_HEADER]: '1'},
+          headers: headers({upgrade: 'websocket', [LIVE_EDIT_HEADER]: '1'}),
         })
       },
     }

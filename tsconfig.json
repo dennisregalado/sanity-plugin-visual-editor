@@ -1,4 +1,10 @@
 {
   "extends": "./tsconfig.settings",
-  "include": ["./src", "./test", "./examples", "./package.config.ts", "./vitest.config.ts"]
+  "include": [
+    "./src",
+    "./test",
+    "./examples/click-to-edit",
+    "./package.config.ts",
+    "./vitest.config.ts"
+  ]
 }

@@ -16,13 +16,18 @@
  *
  * Draft mode is one cookie (`__prerender_bypass`) whose value is fixed per build, so a link's
  * recipient holds a value that turns draft mode on until the next deploy. `openLink` caps that
- * cookie's lifetime to the link's, and marks the session so it can't mint links, but a recipient
- * who copies the cookie by hand keeps draft mode until the next build. See the README.
+ * cookie's lifetime to the link's, but a recipient who copies the cookie by hand keeps draft mode
+ * until the next build. See the README.
+ *
+ * Because that cookie is the same for everyone, it can't tell an editor from a link's recipient.
+ * With a `secret`, editors are proven instead: `enableDraftMode` (the draft-mode route the Studio
+ * calls with its preview secret) sets a signed editor-session cookie, and only a session holding
+ * it can mint links.
  */
 import {cookies, draftMode, headers} from 'next/headers'
 import {notFound, redirect} from 'next/navigation'
 
-import type {validatePreviewUrl} from '@sanity/preview-url-secret'
+import {validatePreviewUrl} from '@sanity/preview-url-secret'
 
 import type {PreviewBarData} from '../core/data'
 import {parsePerspective, PERSPECTIVE_COOKIE, serializePerspective} from '../core/perspective'
@@ -38,8 +43,16 @@ import {
   type PreviewContext,
   type PreviewHub,
   type PreviewHubFetcher,
+  type VisualEditorAdapter,
+  withHubFallback,
 } from '../server'
-import {LINK_SESSION_COOKIE} from '../server/link-session'
+import {
+  EDITOR_SESSION_COOKIE,
+  EDITOR_SESSION_TTL_S,
+  LINK_SESSION_COOKIE,
+  signEditorSession,
+  verifyEditorSession,
+} from '../server/link-session'
 
 /** Next's draft mode cookie. */
 const DRAFT_MODE_COOKIE = '__prerender_bypass'
@@ -49,6 +62,12 @@ export type NextPreviewBarOptions = {
   bar: PreviewBar
   /** A server Sanity client with a read token (e.g. `client.withConfig({token})`). */
   client: PreviewClient
+  /**
+   * Signs the editor-session cookie. With it, minting a short link needs a session that turned
+   * draft mode on through `enableDraftMode`; without it, any draft-mode session not opened from a
+   * link can (the cookie that marks those can be deleted by its holder).
+   */
+  secret?: () => string
 }
 
 type RouteContext = {params: Promise<Record<string, string | string[] | undefined>>}
@@ -65,18 +84,35 @@ function cookieOptions(secure: boolean) {
 export function createNextPreviewBar(options: NextPreviewBarOptions) {
   const {bar, client} = options
   const basePath = bar.options.basePath
+  const secret = () => options.secret?.() ?? ''
 
   async function context(request: Request): Promise<PreviewContext> {
     const jar = await cookies()
     // The marker holds the link's expiry (seconds); a stale one doesn't count.
     const linkExpires = Number(jar.get(LINK_SESSION_COOKIE)?.value)
+    const key = secret()
     return {
       request,
       previewEnabled: (await draftMode()).isEnabled,
       client,
       perspective: parsePerspective(jar.get(PERSPECTIVE_COOKIE)?.value),
       linkSession: Number.isFinite(linkExpires) && linkExpires * 1000 > Date.now(),
+      // Draft mode's cookie is the same for everyone, so an editor is proven by the signed cookie.
+      ...(key
+        ? {editor: (await verifyEditorSession(key, jar.get(EDITOR_SESSION_COOKIE)?.value)) !== null}
+        : {}),
     }
+  }
+
+  const adapter: VisualEditorAdapter = {
+    context,
+    // Draft mode's own cookie goes through Next, which merges it into the response.
+    async disablePreview() {
+      ;(await draftMode()).disable()
+      const jar = await cookies()
+      jar.delete(LINK_SESSION_COOKIE)
+      jar.delete(EDITOR_SESSION_COOKIE)
+    },
   }
 
   /** A stand-in request for server components, which have headers but no `Request`. */
@@ -88,34 +124,24 @@ export function createNextPreviewBar(options: NextPreviewBarOptions) {
     return new Request(`${protocol}://${host}${basePath}`, {headers: list})
   }
 
-  async function handle(request: Request, {params}: RouteContext) {
-    const action = param((await params).action)
-    if (request.method === 'GET' && action === 'document') {
-      return bar.pageDocument(await context(request))
+  /** The bar's endpoints are the framework-neutral server's; the action comes from the URL. */
+  async function handle(request: Request, route?: RouteContext) {
+    let target = request
+    const url = new URL(request.url)
+    const action = route ? param((await route.params).action) : undefined
+    // A route file mounted somewhere other than `basePath` still names its action.
+    if (action && url.pathname.replace(/\/+$/, '') !== `${basePath}/${action}`) {
+      target = new Request(new URL(`${basePath}/${action}${url.search}`, url), request)
     }
-    if (request.method === 'GET' && action === 'resolve') {
-      return bar.resolveHref(await context(request))
-    }
-    if (request.method === 'POST') {
-      switch (action) {
-        case 'perspective':
-          return bar.perspective(await context(request))
-        case 'share':
-          return bar.share(await context(request))
-        case 'exit':
-          // Draft mode's own cookie goes through Next, which merges it into the response.
-          return bar.exit({request}, async () => {
-            ;(await draftMode()).disable()
-            ;(await cookies()).delete(LINK_SESSION_COOKIE)
-          })
-      }
-    }
-    return new Response('Not found', {status: 404})
+    return (await bar.handle(target, adapter)) ?? new Response('Not found', {status: 404})
   }
 
   return {
     /** `app/__visual-editor/[action]/route.ts`: `export const {GET, POST} = previewBar.handlers`. */
     handlers: {GET: handle, POST: handle},
+    /** The Next.js {@link VisualEditorAdapter}, for the framework-neutral server's `handle`. */
+    adapter,
+    cookieOptions,
 
     /**
      * `app/__visual-editor/page.tsx`: the bar's data, or a 404 outside draft mode. Pass it to
@@ -194,10 +220,17 @@ export type NextVisualEditorOptions = PreviewBarOptions & {
    */
   hub?: () => PreviewHubFetcher | undefined
   /**
-   * Signs live tickets and the Studio's live-edit cookie; without it there is no live preview,
-   * as without `hub`. The Worker entry (`createPreviewRoutes(...).upgrade`) must use the same value.
+   * Signs live tickets, the Studio's live-edit cookie and the editor session: any long random
+   * string. Without it there is no live preview (as without `hub`), and short links can be minted
+   * by any draft-mode session. The Worker entry (`createPreviewRoutes(...).upgrade`) must use the
+   * same value.
    */
   secret?: string | (() => string)
+  /**
+   * The hub Worker's shared secret (its `PREVIEW_HUB_SECRET` var), sent with every call to it.
+   * Set both or neither.
+   */
+  hubSecret?: string | (() => string | undefined)
   /** The hub routes' base path. Default `/api/preview`. */
   routesPath?: string
 }
@@ -207,16 +240,23 @@ export type NextVisualEditorOptions = PreviewBarOptions & {
  * realtime preview hub. Route files re-export its handlers; see the README.
  */
 export function createNextVisualEditor(options: NextVisualEditorOptions) {
-  const {client, hub: hubBinding, secret, routesPath, ...barOptions} = options
-  const bar = createNextPreviewBar({bar: createPreviewBar(barOptions), client})
-  const getService = () => hubBinding?.()
-  const {hubFor} = createPreviewHubClient(getService)
+  const {client, hub: hubBinding, secret, hubSecret, routesPath, ...barOptions} = options
   const getSecret = () => (typeof secret === 'function' ? secret() : secret) ?? ''
+  const bar = createNextPreviewBar({bar: createPreviewBar(barOptions), client, secret: getSecret})
+  const getService = () => hubBinding?.()
+  const {hubFor} = createPreviewHubClient(getService, {secret: hubSecret})
+  if (barOptions.links && !secret) {
+    console.warn(
+      'sanity-visual-editor: short links are on without a `secret`, so any draft-mode session can mint them; set `secret` and use `enableDraftMode` for the draft-mode route',
+    )
+  }
 
   /** This request's hub name: draft mode on, a preview perspective, a hub binding and a secret. */
   async function requestHub(): Promise<string | null> {
-    if (!hubBinding || !getService() || !getSecret()) return null
-    if (!(await draftMode()).isEnabled) return null
+    // Draft mode first: outside it (a prerender at build time included) the binding getter, which
+    // may need a request context (OpenNext's `getCloudflareContext()`), is never called.
+    if (!hubBinding || !(await draftMode()).isEnabled) return null
+    if (!getService() || !getSecret()) return null
     const perspective = parsePerspective((await cookies()).get(PERSPECTIVE_COOKIE)?.value)
     return previewHubName(perspective)
   }
@@ -224,6 +264,7 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
   const routes = createPreviewRoutes({
     secret: getSecret,
     hub: getService,
+    hubSecret,
     client,
     basePath: routesPath,
     fallbackHub: requestHub,
@@ -241,6 +282,33 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
     routes: {GET: handleRoute, POST: handleRoute},
 
     /**
+     * The draft-mode route the Studio's `previewUrl.previewMode.enable` names, e.g.
+     * `app/api/draft-mode/enable/route.ts`: `export const GET = visualEditor.enableDraftMode`.
+     * In place of `next-sanity`'s `defineEnableDraftMode`: it checks the Studio's preview secret
+     * the same way, turns draft mode on, and marks the session as an editor's (a signed cookie),
+     * which minting short links requires.
+     */
+    async enableDraftMode(request: Request): Promise<Response> {
+      const {isValid, redirectTo = '/'} = await validatePreviewUrl(client, request.url)
+      if (!isValid) return new Response('Invalid secret', {status: 401})
+      const options = bar.cookieOptions(new URL(request.url).protocol === 'https:')
+      const jar = await cookies()
+      const draft = await draftMode()
+      if (!draft.isEnabled) draft.enable()
+      // `enable()` sets a `Lax` cookie; the Studio frames the site, which needs `None; Secure`.
+      const bypass = jar.get(DRAFT_MODE_COOKIE)?.value
+      if (bypass && options.secure) jar.set(DRAFT_MODE_COOKIE, bypass, options)
+      jar.delete(LINK_SESSION_COOKIE)
+      if (getSecret()) {
+        jar.set(EDITOR_SESSION_COOKIE, await signEditorSession(getSecret()), {
+          ...options,
+          maxAge: EDITOR_SESSION_TTL_S,
+        })
+      }
+      redirect(redirectTo)
+    },
+
+    /**
      * For the root layout, in draft mode: `<PreviewBarHost live={await visualEditor.live()} />`.
      * A signed ticket for this request's hub, or `null` when there is nothing to follow
      * (no hub binding, draft mode off, or the Published perspective). Fresh on every render, so a
@@ -255,11 +323,17 @@ export function createNextVisualEditor(options: NextVisualEditorOptions) {
 
     /**
      * For Server Components' reads in draft mode: this request's hub, or `null` (read Sanity as
-     * usual). `await hub.query(query, params)` returns the result, unsaved Studio edits included.
+     * usual). `await hub.query(query, params)` returns the result, unsaved Studio edits included;
+     * if the hub fails or times out, it reads Sanity directly instead.
      */
     async hub(): Promise<PreviewHub | null> {
       const name = await requestHub()
-      return name ? hubFor(name) : null
+      const found = name ? hubFor(name) : null
+      if (!found) return null
+      // When the hub can't answer, the page still renders: from Sanity, in the same perspective.
+      const perspective = parsePerspective((await cookies()).get(PERSPECTIVE_COOKIE)?.value)
+      const direct = client.withConfig({perspective, useCdn: false, stega: false})
+      return withHubFallback(found, (query, params) => direct.fetch(query, params))
     },
   }
 }

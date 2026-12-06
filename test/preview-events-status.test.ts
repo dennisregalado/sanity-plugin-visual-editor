@@ -147,13 +147,13 @@ describe('subscribePreviewEvents status', () => {
     await fallBackToPolling()
     expect(statuses).toEqual(['polling'])
 
-    // First failure sleeps 2s; second failure flips to offline.
+    // First failure sleeps up to 2s; second failure flips to offline.
     await vi.advanceTimersByTimeAsync(2_000)
     await Promise.resolve()
     expect(statuses).toEqual(['polling', 'offline'])
 
-    // Third call succeeds → back to polling.
-    await vi.advanceTimersByTimeAsync(2_000)
+    // Third call (after a doubled, jittered delay) succeeds → back to polling.
+    await vi.advanceTimersByTimeAsync(4_000)
     await Promise.resolve()
     expect(statuses.at(-1)).toBe('polling')
     stop()

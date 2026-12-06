@@ -13,15 +13,8 @@ import type {PreviewBarClientOptions} from '../bar/shell'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
+import {ticketExpires, ticketHub, TICKET_RENEW_MS} from './live-ticket'
 import {createRefreshQueue, type RefreshQueue} from './refresh-queue'
-
-/** The hub a ticket names (`<hub>.<expires>.<signature>`), to tell when the tab must move. */
-function ticketHub(ticket: string | undefined) {
-  if (!ticket) return null
-  const last = ticket.lastIndexOf('.')
-  const middle = ticket.lastIndexOf('.', last - 1)
-  return middle > 0 ? ticket.slice(0, middle) : null
-}
 
 /**
  * Mounts the bar's frame in the top window while draft mode is on. In the Studio's Visual Editor
@@ -31,7 +24,8 @@ function ticketHub(ticket: string | undefined) {
  * With `live` (`await visualEditor.live()`), it follows the realtime preview hub and calls
  * `router.refresh()` when a result the page read changes: the Server Components run again and
  * read the new result from the hub. One refresh at a time (`createRefreshQueue`); changes that
- * arrive meanwhile are picked up by one more.
+ * arrive meanwhile are picked up by one more. Each reconnect sends the ticket the page last
+ * rendered, and a tab idle for nearly a ticket's lifetime refreshes for a new one.
  */
 export function PreviewBarHost({basePath, live}: {basePath?: string; live?: LiveTicket | null}) {
   const router = useRouter()
@@ -66,11 +60,11 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
     if (!host || !hub || !ticket.current) return
     let cancelled = false
     let stop: (() => void) | undefined
-    const params = {ticket: ticket.current}
     import('../host').then(({subscribePreviewEvents}) => {
       if (cancelled) return
       stop = subscribePreviewEvents(refresh, {
-        params,
+        // Read at every connect and poll: a reconnect sends the ticket the page last rendered.
+        params: (): Record<string, string> => (ticket.current ? {ticket: ticket.current} : {}),
         onStatus: (status) => host.setLiveStatus(status),
       })
     })
@@ -79,6 +73,15 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       stop?.()
     }
   }, [host, hub, refresh])
+
+  // Every refresh renders a new ticket, but a tab nobody edits for longer than a ticket lasts
+  // (12 hours) would reconnect with an expired one: refresh the page shortly before then.
+  const expires = ticketExpires(live?.ticket)
+  useEffect(() => {
+    if (!host || !hub || !expires) return
+    const renew = setTimeout(refresh, Math.max(0, expires - TICKET_RENEW_MS - Date.now()))
+    return () => clearTimeout(renew)
+  }, [host, hub, expires, refresh])
 
   useEffect(() => {
     const frame = isPreviewBarFrame()

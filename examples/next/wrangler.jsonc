@@ -1,0 +1,18 @@
+// The site Worker: OpenNext's output behind `worker.ts`, which answers the preview hub's WebSocket
+// upgrades ahead of Next.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-next",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {"directory": ".open-next/assets", "binding": "ASSETS"},
+  "kv_namespaces": [
+    // Short `/p/<code>` preview links. Replace the id with your namespace's
+    // (`wrangler kv namespace create PREVIEW_LINKS`).
+    {"binding": "PREVIEW_LINKS", "id": "00000000000000000000000000000000"},
+  ],
+  // The realtime preview hub Worker (`../sveltekit/workers/preview-hub`). Deploy it first.
+  "services": [{"binding": "PREVIEW_HUB", "service": "example-preview-hub"}],
+  // Secrets (`wrangler secret put`): SANITY_API_READ_TOKEN, VISUAL_EDITOR_SECRET.
+}

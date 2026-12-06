@@ -1,9 +1,20 @@
 name: CI
 
+# Publishing waits on this workflow: publish.yml runs when CI succeeds for a push to main.
+
 on:
   push:
     branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded pull request runs are cancelled; every push to main runs to the end, since a
+  # successful run is what lets publish.yml release that commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -18,3 +29,53 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # Type-checks and builds the example apps against this commit's library, wired as the README's
+  # quick starts describe, so README/API drift fails CI. No Sanity access and no secrets: the env
+  # values below are placeholders.
+  examples:
+    name: example (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - example: sveltekit
+            # vite build, then a dry-run bundle of the preview hub Worker
+            build: build
+          - example: next
+            # next build through OpenNext, then a dry-run bundle of the site Worker
+            build: build:worker
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+      SANITY_API_READ_TOKEN: placeholder-not-a-token
+      SANITY_PREVIEW_SECRET: placeholder-not-a-secret
+      VISUAL_EDITOR_SECRET: placeholder-not-a-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/${{ matrix.example }}/package-lock.json
+      - name: Build the library
+        run: |
+          npm ci
+          npm run build
+      # The example installs the built package from `file:../..` as a copy (`install-links`).
+      # Without the root node_modules, it can only resolve what its own install provides, as an
+      # app installing the package from npm would.
+      - name: Remove the root node_modules
+        run: rm -rf node_modules
+      - name: Install
+        working-directory: examples/${{ matrix.example }}
+        run: npm ci
+      - name: Type-check
+        working-directory: examples/${{ matrix.example }}
+        run: npm run check
+      - name: Build
+        working-directory: examples/${{ matrix.example }}
+        run: npm run ${{ matrix.build }}

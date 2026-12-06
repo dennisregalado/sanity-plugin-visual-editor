@@ -9,8 +9,19 @@
 /** The link-session cookie's default name. */
 export const LINK_SESSION_COOKIE = '__sanity_preview_link'
 
+/**
+ * The editor-session cookie's default name: proof that preview was turned on through the Studio's
+ * preview secret, for frameworks whose own preview cookie is the same for everyone (Next.js's
+ * draft mode). Only a session holding it may mint short links.
+ */
+export const EDITOR_SESSION_COOKIE = '__sanity_preview_editor'
+/** An editor session lasts this long; the Studio renews it each time it turns preview on. */
+export const EDITOR_SESSION_TTL_S = 24 * 60 * 60
+
 const encoder = new TextEncoder()
+// Wire constants: changing one invalidates every cookie signed with it.
 const LABEL = 'sanity-preview-bar/link-session/v1:'
+const EDITOR_LABEL = 'sanity-visual-editor/editor-session/v1:'
 
 function key(secret: string) {
   if (!secret) throw new Error('sanity-visual-editor: the preview secret is empty')
@@ -42,12 +53,16 @@ function fromBase64Url(value: string) {
 }
 
 /** A link-session cookie value valid until `expiresAt` (ms since the epoch). */
-export async function signLinkSession(secret: string, expiresAt: number) {
+export function signLinkSession(secret: string, expiresAt: number) {
+  return signSession(secret, LABEL, expiresAt)
+}
+
+async function signSession(secret: string, label: string, expiresAt: number) {
   const expires = String(Math.floor(expiresAt / 1000))
   const signature = await crypto.subtle.sign(
     'HMAC',
     await key(secret),
-    encoder.encode(LABEL + expires),
+    encoder.encode(label + expires),
   )
   return `${expires}.${toBase64Url(signature)}`
 }
@@ -56,10 +71,36 @@ export async function signLinkSession(secret: string, expiresAt: number) {
  * When a link-session cookie value expires (ms since the epoch), or `null` when it is malformed,
  * forged or expired. The signature check is `crypto.subtle.verify`'s, which is constant-time.
  */
-export async function verifyLinkSession(
+export function verifyLinkSession(
   secret: string,
   value: string | undefined | null,
   now = Date.now(),
+): Promise<number | null> {
+  return verifySession(secret, LABEL, value, now)
+}
+
+/** An editor-session cookie value valid until `expiresAt` (ms since the epoch). */
+export function signEditorSession(
+  secret: string,
+  expiresAt = Date.now() + EDITOR_SESSION_TTL_S * 1000,
+) {
+  return signSession(secret, EDITOR_LABEL, expiresAt)
+}
+
+/** When an editor-session cookie value expires, or `null` when it is malformed, forged or expired. */
+export function verifyEditorSession(
+  secret: string,
+  value: string | undefined | null,
+  now = Date.now(),
+): Promise<number | null> {
+  return verifySession(secret, EDITOR_LABEL, value, now)
+}
+
+async function verifySession(
+  secret: string,
+  label: string,
+  value: string | undefined | null,
+  now: number,
 ): Promise<number | null> {
   if (!value || value.length > 128) return null
   const match = /^(\d{1,12})\.([A-Za-z0-9_-]+)$/.exec(value)
@@ -72,7 +113,7 @@ export async function verifyLinkSession(
     'HMAC',
     await key(secret),
     signature,
-    encoder.encode(LABEL + match[1]),
+    encoder.encode(label + match[1]),
   )
   return valid ? expiresAt : null
 }

@@ -1,16 +1,25 @@
 name: Publish
 
-# Every push to main publishes the version in package.json to npm, unless that version is
-# already on npm (so merges without a version bump do nothing). It then tags v<version> and
-# creates a GitHub release. Versions with a prerelease part (1.2.0-beta.1) publish under the
-# `next` dist-tag. Run it by hand from the Actions tab to retry a failed publish.
+# Publishes the version in package.json to npm once CI has passed for a push to main, unless that
+# version is already on npm (so merges without a version bump do nothing). It then tags
+# v<version> and creates a GitHub release. Versions with a prerelease part (1.2.0-beta.1) publish
+# under the `next` dist-tag.
 #
-# npm trusts this workflow directly (trusted publishing): no token or 2FA code is needed.
+# Versions are bumped by the "Version Packages" pull request that release.yml (Changesets) keeps
+# open: merging it is the release.
+#
+# Run it by hand from the Actions tab to retry a failed publish; it still requires a successful CI
+# run for the commit it publishes.
+#
+# npm trusts this workflow directly (trusted publishing): no token or 2FA code is needed. The
+# trust is tied to this file's name, so keep it `publish.yml`.
 # Set up once on npmjs.com: package Settings > Trusted publishing > GitHub Actions,
 # repository dennisregalado/sanity-plugin-visual-editor, workflow publish.yml.
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -19,14 +28,37 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: write
   id-token: write
 
 jobs:
   publish:
+    # Only a successful CI run for a push to this repository's main (not a pull request whose
+    # branch happens to be called main).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    env:
+      # The commit CI checked; for a manual run, the selected branch's head.
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: Check that CI passed for this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq '.total_count')
+          if [ "$count" = "0" ]; then
+            echo "::error::CI has not passed for $SHA on a push; not publishing."
+            exit 1
+          fi
       # Node 24 ships an npm with trusted publishing (OIDC) support.
       - uses: actions/setup-node@v4
         with:
@@ -47,7 +79,7 @@ jobs:
           fi
       - if: steps.version.outputs.publish == 'true'
         run: npm ci
-      # prepublishOnly in package.json runs the checks and the build.
+      # prepublishOnly in package.json runs lint, the build and the tests again.
       - name: Publish to npm
         if: steps.version.outputs.publish == 'true'
         env:
@@ -68,4 +100,4 @@ jobs:
           fi
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "v$VERSION" --generate-notes --target "$GITHUB_SHA" $prerelease
+          gh release create "v$VERSION" --generate-notes --target "$SHA" $prerelease

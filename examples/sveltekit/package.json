@@ -1,0 +1,32 @@
+{
+  "name": "example-sveltekit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && npm run build:hub",
+    "build:hub": "wrangler deploy --dry-run --config workers/preview-hub/wrangler.jsonc --outdir dist",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc --noEmit -p workers/preview-hub",
+    "dev": "vite dev",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@sanity/sveltekit": "^3.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sanity-plugin-visual-editor": "file:../..",
+    "styled-components": "^6.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@sveltejs/adapter-cloudflare": "^9.0.1",
+    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "groq-js": "^2.0.4",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.1",
+    "wrangler": "^4.171.0"
+  }
+}

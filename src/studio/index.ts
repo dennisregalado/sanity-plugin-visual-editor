@@ -5,8 +5,8 @@
  *
  * ```ts
  * // sanity.config.ts
- * import {visualEditorTool} from 'sanity-plugin-visual-editor/studio'
- * plugins: [visualEditorTool({previewUrl: {previewMode: {enable: '/preview/enable'}}})]
+ * import {visualEditor} from 'sanity-plugin-visual-editor/studio'
+ * plugins: [visualEditor({previewUrl: {previewMode: {enable: '/preview/enable'}}})]
  * ```
  */
 import EditIcon from '@sanity/icons/Edit'

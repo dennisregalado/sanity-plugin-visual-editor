@@ -1,0 +1,9 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    // `cloudflare:workers` and the bindings' types (`KVNamespace`, `Fetcher`).
+    "types": ["$app/types", "@cloudflare/workers-types"]
+  },
+  "include": ["src", "*"],
+  "exclude": ["src/service-worker"]
+}

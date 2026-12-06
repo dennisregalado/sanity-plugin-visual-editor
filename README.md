@@ -362,6 +362,8 @@ Deploy the hub Worker from step 7 of the SvelteKit guide (`export {PreviewHub, d
 
 For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.jsonc'})` in `next.config.ts` with a config holding the same service binding, and run the hub with `wrangler dev` alongside. `next dev` can't upgrade WebSockets, so tabs long-poll (`/api/preview/events`) and the Studio sends edits as POSTs. Both fall back automatically.
 
+The bar and the Studio search inside it load only in the browser: Next's server build gets a stub in their place (the package's `browser` import condition), so they add nothing to the site Worker. The example's Worker uploads about 1.25 MiB gzipped, within the Workers Free plan's 3 MiB.
+
 ## Other frameworks
 
 The server is framework-neutral: web `Request` in, web `Response` out. The SvelteKit and Next.js entries are thin adapters over it, and both are held to the same conformance tests. An adapter supplies three things: the request's preview state, and how to turn preview on (for a short link) and off.

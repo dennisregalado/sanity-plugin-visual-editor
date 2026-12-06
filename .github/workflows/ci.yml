@@ -79,3 +79,9 @@ jobs:
       - name: Build
         working-directory: examples/${{ matrix.example }}
         run: npm run ${{ matrix.build }}
+      # The site Worker must stay deployable on the Workers Free plan (3 MiB gzipped): fails when
+      # browser-only code (the bar, the Studio) reaches Next's server build again.
+      - name: Worker size budget
+        if: matrix.example == 'next'
+        working-directory: examples/next
+        run: npm run check:size

@@ -4,6 +4,11 @@
  * draft mode) and follows the realtime preview hub when given a live ticket; `PreviewBarFrame` and
  * `PreviewLinkErrorFrame` render the bar's page and the expired-link page. React and Sanity UI load only from the frames' dynamic imports, so the host
  * stays a few KB.
+ *
+ * The frames import the bar as `#next-bar` (`package.json` `imports`): the bar in the browser, a
+ * stub everywhere else. Next bundles a client component's dynamic imports into the server build
+ * too, so a plain dynamic import of `../bar` would put the bar and the Studio behind it in the
+ * site's Worker.
  */
 import {usePathname, useRouter} from 'next/navigation'
 import {useEffect, useRef, useState, useTransition} from 'react'
@@ -113,7 +118,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
   return null
 }
 
-type BarModule = typeof import('../bar')
+type BarModule = Pick<typeof import('../bar'), 'mountPreviewBar' | 'mountPreviewLinkError'>
 
 /**
  * Mounts a React root from the lazily loaded bar module into this component's element. The
@@ -127,7 +132,7 @@ function useMounted(mount: (bar: BarModule, element: HTMLElement) => () => void,
     if (!element) return
     let unmount: (() => void) | undefined
     let cancelled = false
-    import('../bar').then((bar) => {
+    ;(import('#next-bar') as Promise<BarModule>).then((bar) => {
       if (!cancelled) unmount = mount(bar, element)
     })
     return () => {

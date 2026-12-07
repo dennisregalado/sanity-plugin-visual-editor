@@ -25,11 +25,15 @@ export default defineConfig({
       ]
     }),
   ),
+  // `next/client`'s server stand-in for the bar, reached only through `imports` (`#next-bar`).
+  bundles: [{source: './src/next/bar-server.ts', import: './dist/next-bar-server.js'}],
   // Framework packages stay imports in the output.
   // Kept as bare specifiers: Next swaps `next/headers` and `next/navigation` for route-handler
   // builds only when they're imported by name, not as `next/navigation.js`.
   deps: {
     neverBundle: [
+      // Resolved by the app's bundler from `package.json` `imports`, per environment.
+      /^#next-bar$/,
       /^@sveltejs\/kit(\/.*)?$/,
       /^next(\/.*)?$/,
       /^sanity(\/.*)?$/,

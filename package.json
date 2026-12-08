@@ -106,8 +106,8 @@
     "prettier-plugin-packagejson": "^3.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sanity": "^6.23.0",
-    "styled-components": "^6.6.0",
+    "sanity": "^7.0.0",
+    "styled-components": "^6.7.0",
     "typescript": "~6.0.3",
     "vitest": "^5.1.0"
   },
@@ -117,10 +117,10 @@
     "groq-js": "^2",
     "history": "^5",
     "next": "^15 || ^16",
-    "react": "^18 || ^19",
-    "react-dom": "^18 || ^19",
-    "sanity": "^6",
-    "styled-components": "^6.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sanity": "^7.0.0",
+    "styled-components": "^6.7.0"
   },
   "peerDependenciesMeta": {
     "@portabletext/editor": {
@@ -143,7 +143,7 @@
     }
   },
   "engines": {
-    "node": ">=20.19 <22 || >=22.12"
+    "node": ">=22.21"
   },
   "publishConfig": {
     "exports": {

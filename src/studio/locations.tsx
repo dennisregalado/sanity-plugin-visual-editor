@@ -19,13 +19,14 @@ import {
   type CSSProperties,
   createElement,
   type MouseEvent,
+  lazy,
   type ReactNode,
+  Suspense,
   useContext,
   useEffect,
   useState,
 } from 'react'
 import {
-  FormRow,
   getPublishedId,
   getVersionFromId,
   type InputProps,
@@ -51,6 +52,8 @@ type Status = 'empty' | 'resolving' | 'resolved'
 type Result = {state: DocumentLocationsState; status: Status}
 
 const NO_LOCATIONS: DocumentLocationsState = {locations: []}
+
+const FormRow = lazy(() => import('./locations-form-row'))
 
 type Subscribable<T> = {subscribe: (next: (value: T) => void) => {unsubscribe: () => void}}
 
@@ -277,13 +280,15 @@ function LocationsBanner({
 
   // Presentation's `LocationStack` in a `FormRow`: a column with 8px gaps, 20px above the form.
   return (
-    <FormRow>
-      <div style={{display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20}}>
-        <Card padding={1} radius={2} border tone={tone}>
-          <div style={{margin: -1}}>{content}</div>
-        </Card>
-      </div>
-    </FormRow>
+    <Suspense fallback={null}>
+      <FormRow>
+        <div style={{display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20}}>
+          <Card padding={1} radius={2} border tone={tone}>
+            <div style={{margin: -1}}>{content}</div>
+          </Card>
+        </div>
+      </FormRow>
+    </Suspense>
   )
 }
 

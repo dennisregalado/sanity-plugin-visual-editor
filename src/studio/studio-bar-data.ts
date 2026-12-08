@@ -7,14 +7,9 @@
  */
 import {fetchSharedAccessQuery} from '@sanity/preview-url-secret/constants'
 import {useEffect, useMemo, useState} from 'react'
-import {
-  useActiveReleases,
-  useClient,
-  usePerspective,
-  useProject,
-  useSchema,
-  useWorkspace,
-} from 'sanity'
+import {useClient, usePerspective, useSchema, useWorkspace} from 'sanity'
+import {useActiveReleases} from 'sanity/_dangerously_use_private_internals_that_do_not_follow_semver'
+import {useProject} from 'sanity/_dangerously_use_private_internals_that_do_not_follow_semver/lazy'
 import type {PreviewBarData} from '../core/data'
 import {perspectiveStack, type ReleaseDocument, serializePerspective} from '../core/perspective'
 

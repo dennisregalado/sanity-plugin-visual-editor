@@ -48,7 +48,6 @@ type SanityModule = {
     config: unknown
     basePath?: string
     unstable_history?: unknown
-    unstable_noAuthBoundary?: boolean
     children: ReactNode
   }>
   SearchProvider: ComponentType<{children?: ReactNode}>
@@ -243,7 +242,7 @@ export function StudioLayer({
   onSharingClient?: (studio: {client: unknown; userId?: string} | null) => void
   search?: StudioSearch
   /**
-   * Rendered inside a running Studio (the Visual Editor tool): its `sanity` module. No config is
+   * Rendered inside a running Studio (the Visual Editor tool): `studioModule`. No config is
    * loaded and no `StudioProvider` mounted; the Studio's own context, router and perspective apply.
    */
   native?: unknown
@@ -264,11 +263,11 @@ export function StudioLayer({
     }
     if (!load) return
     let cancelled = false
-    Promise.all([import('sanity'), import('history'), load()])
-      .then(([sanity, {createMemoryHistory}, config]) => {
+    Promise.all([import('./studio-module'), import('history'), load()])
+      .then(([{studioModule}, {createMemoryHistory}, config]) => {
         if (cancelled) return
         setLoaded({
-          sanity: sanity as unknown as SanityModule,
+          sanity: studioModule as unknown as SanityModule,
           config,
           history: createMemoryHistory({initialEntries: [locationRef.current]}),
         })
@@ -328,12 +327,7 @@ export function StudioLayer({
   )
   if (!loaded.history) return content
   return (
-    <StudioProvider
-      config={loaded.config}
-      basePath={studioPath}
-      unstable_history={loaded.history}
-      unstable_noAuthBoundary
-    >
+    <StudioProvider config={loaded.config} basePath={studioPath} unstable_history={loaded.history}>
       {content}
     </StudioProvider>
   )

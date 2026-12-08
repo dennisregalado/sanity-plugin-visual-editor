@@ -1,7 +1,7 @@
 /**
- * The Studio navbar's "Create new document" popover (`NewDocumentButton` in `sanity@6.23`, which
- * isn't exported), rebuilt from public parts inside the Studio layer: the workspace's own
- * new-document options (`source.document.resolveNewDocumentOptions`, the `newDocumentOptions`
+ * The Studio navbar's "Create new document" popover (`NewDocumentButton` in `sanity`, which isn't
+ * exported), rebuilt inside the Studio layer from the parts `studioModule` gathers: the workspace's own
+ * new-document options (`workspace.document.resolveNewDocumentOptions`, the `newDocumentOptions`
  * config), their permissions (`useTemplatePermissions`), the Studio's `CommandList` and i18n, with
  * its sizes (320px wide, 33px rows, up to 10 shown, filtered and sorted the same way).
  *
@@ -40,7 +40,7 @@ export type NewDocumentOption = {
 
 /** The parts of `sanity` the popover uses. */
 export type NewDocumentSanity = {
-  useSource: () => {
+  useWorkspace: () => {
     document: {
       resolveNewDocumentOptions: (context: {
         type: 'global'
@@ -170,10 +170,10 @@ export function NewDocumentMenu({
   onSelect: (option: NewDocumentOption) => void
 }) {
   const place = useBarPlacement()
-  const source = sanity.useSource()
+  const workspace = sanity.useWorkspace()
   const templateItems = useMemo(
-    () => source.document.resolveNewDocumentOptions({type: 'global'}),
-    [source],
+    () => workspace.document.resolveNewDocumentOptions({type: 'global'}),
+    [workspace],
   )
   const [permissions, loading] = sanity.useTemplatePermissions({templateItems})
   const getI18nText = sanity.useGetI18nText(templateItems)

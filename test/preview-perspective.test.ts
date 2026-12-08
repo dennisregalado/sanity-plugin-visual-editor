@@ -44,7 +44,9 @@ const all = [idea, friday, asapOld, archived, monday, draftSoon, published, asap
 
 describe('sortReleases', () => {
   test('matches the installed sanity export', async () => {
-    const {sortReleases: studioSort} = await import('sanity')
+    // A Studio internal since v7.
+    const {sortReleases: studioSort} =
+      await import('sanity/_dangerously_use_private_internals_that_do_not_follow_semver')
     expect(sortReleases(all).map(releaseIdOf)).toEqual(studioSort(all as never).map(releaseIdOf))
     // Importing the whole `sanity` package can take several seconds on a cold or busy machine.
   }, 30_000)

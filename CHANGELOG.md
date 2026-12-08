@@ -1,5 +1,49 @@
 # sanity-plugin-visual-editor
 
+## 2.0.0
+
+### Major Changes
+
+- 5294e01: **Requires Sanity Studio v7.** Studio v6 is no longer supported; stay on `sanity-plugin-visual-editor@1` for a v6 Studio.
+
+  - Peer dependencies: `sanity` `^7.0.0`, `react` and `react-dom` `^19.3.1`, `styled-components` `^6.7.0`. `engines.node` is `>=22.21`, as Studio v7 requires.
+  - No change to the plugin's public API: the same entries, exports and options. No visual changes.
+  - Imports follow Studio v7's new homes: `PaneRouterContext` from `sanity/_singletons`; `DocumentPane` and `StructureToolProvider` from `sanity/_dangerously_use_private_internals_that_do_not_follow_semver/structure`; `FormRow`, `useProject` and the Studio search (`SearchProvider`, `SearchPopover`, `useSearchState`), `CommandList` and `useGetI18nText` from its `/lazy` entry; `useActiveReleases` and `useTemplatePermissions` from its root. The bar's "Create new document" menu reads the workspace with `useWorkspace` (`useSource` is gone).
+  - Those private entries don't follow semver, so a later Studio 7.x may need a plugin update. The plugin reaches them only from code that loads lazily: the Visual Editor tool is now loaded when it opens, and the locations banner's `FormRow` when a document form renders, so the Studio doesn't download the private `/lazy` entry with its config, before sign-in.
+  - The site bar's Studio layer no longer passes `unstable_noAuthBoundary`, which `StudioProvider` dropped in v7. The layer only mounts for a signed-in editor, so nothing changes for them.
+
+### Minor Changes
+
+- c003ccb: Production hardening.
+
+  **Security**
+
+  - Next.js: `visualEditor.enableDraftMode` (for the draft-mode route, in place of `next-sanity`'s `defineEnableDraftMode`) marks the session as an editor's with a signed cookie. With a `secret` set, only such a session can mint short links; before, a link's recipient could delete a cookie to lift the limit. **Sites with a `secret` must switch the route, or the share menu answers 403.**
+  - SvelteKit: `signingSecret`, a key for link sessions and live edits kept apart from the preview cookie's value. Without it, the preview secret still signs them.
+  - The hub Worker accepts an optional `PREVIEW_HUB_SECRET`; pass the same value as `hubSecret`. Keep the hub off `workers.dev`.
+  - Origin checks work behind a proxy that rewrites the host. The live-edit size limit counts bytes.
+
+  **One server for every framework**
+
+  - The bar's endpoints and the hub routes are answered by the framework-neutral server (`createVisualEditor().handle` / `handleLink`, `createPreviewRoutes`). An adapter is a `VisualEditorAdapter`. The SvelteKit and Next.js adapters are held to one conformance suite.
+  - SvelteKit gains `routesPath` and `hub(event)`, matching Next.js.
+  - `hub.query` reads Sanity directly when the hub fails or times out (10 s), so preview pages still render.
+  - The root entry lists its exports by name (unchanged set).
+
+  **Live preview reliability**
+
+  - Tabs: a fallback to long polling is no longer permanent; half-open sockets are detected; reconnects on wake, with jittered backoff; Next.js live tickets are renewed before they expire.
+  - Studio: live edits survive a reload or a second tab (the sequence number no longer restarts), unconfirmed edits are resent after a dropped socket, and a 503 pauses live edits instead of ending them.
+  - Hub: stalled Sanity streams reconnect; a dataset over `PREVIEW_HUB_MIRROR_MAX_BYTES` (16 MB) runs refetch-only instead of exhausting memory; refetches are bounded and retried with backoff; pushed messages are capped at 1 MB; sockets are closed after 15 to 20 minutes so tabs follow a new deploy.
+
+  No visual changes.
+
+### Patch Changes
+
+- e112972: Next.js: the preview bar no longer ends up in the server build. `PreviewBarFrame` and `PreviewLinkErrorFrame` load the bar from an effect, but Next bundles a client component's dynamic imports into the server output as well, so the bar, Sanity UI and the whole Studio behind the bar's Studio layer were shipped in the site's Worker. `next/client` now imports the bar through a private `package.json` `imports` entry (`#next-bar`) that resolves to the bar under the `browser` condition and to a small stub everywhere else.
+
+  The example site's Worker upload drops from 19.8 MiB (4.3 MiB gzipped) to 6.1 MiB (1.25 MiB gzipped), within the Workers Free plan's 3 MiB limit. The browser bundle and the bar are unchanged. No visual changes.
+
 ## 1.4.0
 
 ### Minor Changes

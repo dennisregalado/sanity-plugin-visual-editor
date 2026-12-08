@@ -21,7 +21,7 @@ export type {PreviewBarClientOptions, PreviewBarOptions, DocumentPaneOptions, Ba
 
 /**
  * The bar rendered natively inside a running Studio, for the Visual Editor tool
- * (`sanity-plugin-visual-editor/studio`): no frame, the Studio's own context (pass its `sanity` module), and
+ * (`sanity-plugin-visual-editor/studio`): no frame, the Studio's own context (pass `studioModule`), and
  * the tool as the host. Always at the top, in tool mode.
  */
 export function PreviewBarView({

@@ -10,7 +10,7 @@
  * ```
  */
 import EditIcon from '@sanity/icons/Edit'
-import {createElement, type ReactNode} from 'react'
+import {createElement, lazy, type ReactNode} from 'react'
 import {definePlugin} from 'sanity'
 import {route, useRouter} from 'sanity/router'
 import type {
@@ -21,7 +21,7 @@ import type {
 import {DEFAULT_VISUAL_EDITOR_TOOL} from '../core/protocol'
 import {liveEditPlugin, type LiveEditOptions} from './live-edit'
 import {locationsInput} from './locations'
-import {VisualEditorTool, type VisualEditorToolOptions} from './VisualEditorTool'
+import type {VisualEditorTool, VisualEditorToolOptions} from './VisualEditorTool'
 
 export type {LiveEditOptions, VisualEditorToolOptions}
 export type VisualEditorOptions = VisualEditorToolOptions
@@ -51,6 +51,14 @@ export function defineLocations<K extends string>(
 export function defineDocuments(resolvers: DocumentResolver[]): typeof resolvers {
   return resolvers
 }
+
+/**
+ * The tool, loaded when it opens: it reaches Studio internals (`…/lazy`, `…/structure`) that the
+ * Studio should not download with its config, before sign-in.
+ */
+const LazyVisualEditorTool = lazy(() =>
+  import('./VisualEditorTool').then((module) => ({default: module.VisualEditorTool})),
+)
 
 type NavbarProps = {renderDefault: (props: NavbarProps) => ReactNode}
 
@@ -89,7 +97,7 @@ export const visualEditor = definePlugin<VisualEditorToolOptions | void>((option
         // `?preview=/path` at the top level, as Presentation's router does.
         router: route.create('/', {__unsafe_disableScopedSearchParams: true}),
         component: (props: {tool: unknown}) =>
-          createElement(VisualEditorTool, props as Parameters<typeof VisualEditorTool>[0]),
+          createElement(LazyVisualEditorTool, props as Parameters<typeof VisualEditorTool>[0]),
       },
     ],
   }

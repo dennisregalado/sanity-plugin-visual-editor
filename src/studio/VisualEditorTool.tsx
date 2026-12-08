@@ -29,13 +29,17 @@ import {
   useRef,
   useState,
 } from 'react'
-import * as sanityModule from 'sanity'
 import {type Tool, useClient, useCurrentUser, usePerspective, useSchema, useWorkspace} from 'sanity'
-import {PresentationDocumentContext} from 'sanity/_singletons'
+import {
+  DocumentPane,
+  StructureToolProvider,
+} from 'sanity/_dangerously_use_private_internals_that_do_not_follow_semver/structure'
+import {PaneRouterContext, PresentationDocumentContext} from 'sanity/_singletons'
 import {useRouter} from 'sanity/router'
-import {DocumentPane, PaneLayout, PaneRouterContext, StructureToolProvider} from 'sanity/structure'
+import {PaneLayout} from 'sanity/structure'
 import {DocumentPanel, type PanelEntry, type StructureModule} from '../bar/DocumentPanel'
 import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
+import {studioModule} from '../bar/studio-module'
 import type {MoreMenuOptions} from '../bar/shell'
 import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
@@ -868,7 +872,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
           <PreviewBarView
             data={barData}
             host={barHost}
-            sanity={sanityModule}
+            sanity={studioModule}
             options={barOptions}
             editorState={{open: barEditorOpen, available: editorAvailable, toggle: narrow}}
             pageDocument={mainDocumentLoaded ? mainDocument : undefined}

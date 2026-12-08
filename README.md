@@ -18,6 +18,21 @@ bun add sanity-plugin-visual-editor
 bun add groq-js
 ```
 
+### Compatibility
+
+| Requirement       | Version                                                                |
+| ----------------- | ---------------------------------------------------------------------- |
+| Sanity Studio     | **v7** (`sanity@^7`). Studio v6 needs `sanity-plugin-visual-editor@1`. |
+| React / React DOM | `^19.3.1`                                                              |
+| styled-components | `^6.7.0`                                                               |
+| Node.js           | `>=22.21`                                                              |
+
+Upgrading a Studio from v6? Follow Sanity's [v6 to v7 guide](https://www.sanity.io/docs/help/v6-to-v7), then install this plugin's v2:
+
+```bash
+bun add sanity@^7 react@^19.3.1 react-dom@^19.3.1 styled-components@^6.7.0 sanity-plugin-visual-editor@^2
+```
+
 Complete, buildable apps for each guide live in [`examples/sveltekit`](./examples/sveltekit) and [`examples/next`](./examples/next); CI builds both on every change. The snippets below show the wiring; the examples define everything around it (the Sanity client, env vars, route lists, Worker configs).
 
 ## Quick Start (SvelteKit × Sanity × Cloudflare)

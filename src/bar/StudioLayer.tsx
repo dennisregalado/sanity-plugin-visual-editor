@@ -26,6 +26,7 @@ import {
   useState,
 } from 'react'
 import type {PaneSide} from '../core/protocol'
+import {loadStudioModule} from './load-studio-module'
 import {NewDocumentMenu, type NewDocumentOption, type NewDocumentSanity} from './NewDocumentMenu'
 
 /** Loads the project's Studio config (`defineConfig(...)`), e.g. from `sanity.config.ts`. */
@@ -263,8 +264,8 @@ export function StudioLayer({
     }
     if (!load) return
     let cancelled = false
-    Promise.all([import('./studio-module'), import('history'), load()])
-      .then(([{studioModule}, {createMemoryHistory}, config]) => {
+    Promise.all([loadStudioModule(), import('history'), load()])
+      .then(([studioModule, {createMemoryHistory}, config]) => {
         if (cancelled) return
         setLoaded({
           sanity: studioModule as unknown as SanityModule,

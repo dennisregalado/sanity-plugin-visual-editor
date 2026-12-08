@@ -2,10 +2,10 @@
  * The parts of `sanity` the bar's Studio layer uses, each from where Studio v7 exports it.
  *
  * The bar is framework-neutral and never imports `sanity` itself: inside the Studio the Visual
- * Editor tool hands it this object, and on the site `StudioLayer` loads this module lazily (with
- * the project's Studio config) once an editor is signed in. Several of these names are Studio
- * internals that left the `sanity` root in v7. The bar reaches them only through this module, which
- * is always loaded lazily, so the Studio never downloads the private entries with its config.
+ * Editor tool hands it this object; on the site, `loadStudioModule` assembles the same object (with
+ * the project's Studio config) once an editor is signed in, without named imports. Several of these
+ * names are Studio internals that left the `sanity` root in v7. The tool, which imports this
+ * module, loads lazily, so the Studio never downloads the private entries with its config.
  */
 import {
   StudioProvider,

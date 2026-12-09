@@ -12,7 +12,8 @@ const SCOPED = new Set(['Projection', 'Filter', 'Map', 'FlatMap'])
  * (here `{url: …}`). `groq-js` returns `{title: null, …}`.
  *
  * Each projection over a non-document base becomes
- * `select(count(base) != null || defined(base._id) || defined(base.f1) || … => base, null){…}`,
+ * `select(count(base) != null || defined(base._id) || defined(base._type) || defined(base.f1) || …
+ * => base, null){…}`,
  * where `f1…` are the fields the projection reads from `@`. Arrays and documents pass through
  * unchanged; projections over document sets (`*[…]`) are left alone. The hub's verification gate
  * still compares every query with Sanity before trusting it.
@@ -51,7 +52,9 @@ function rewrite(node: Node): Node {
       left: {type: 'FuncCall', namespace: 'global', name: 'count', args: [base]},
       right: {type: 'Value', value: null},
     },
-    ...['_id', ...fields].map((name) => ({
+    // An object with a `_type` is kept even when none of the named fields exist, as Sanity does:
+    // the link picker's empty `anchor: {_type: "anchor"}` projects to `{url: null, …}` in Sanity.
+    ...['_id', '_type', ...fields].map((name) => ({
       type: 'FuncCall',
       namespace: 'global',
       name: 'defined',

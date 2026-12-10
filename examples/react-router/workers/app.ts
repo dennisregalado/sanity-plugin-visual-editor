@@ -17,8 +17,8 @@ const requestHandler = createRequestHandler(
 
 export default {
   async fetch(request, env, ctx) {
-    // `/preview/enable`, `/p/<code>`, `/__visual-editor/*` and `/api/preview/*`.
-    const handled = await visualEditor.handle(request)
+    // `/api/preview-mode/*`, `/p/<code>`, `/__visual-editor/*` and `/api/preview/*`.
+    const handled = await visualEditor.fetch(request)
     if (handled) return handled
     // Pages rendered in preview carry drafts: `finalize` keeps them out of shared caches.
     return visualEditor.finalize(request, await requestHandler(request, {cloudflare: {env, ctx}}))

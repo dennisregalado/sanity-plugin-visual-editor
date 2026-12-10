@@ -16,7 +16,7 @@ import type {Route} from './+types/root'
 
 /** The README layout's `preview`: whether this request is in preview mode. */
 export async function loader(args: Route.LoaderArgs) {
-  return {preview: (await visualEditor.preview(args)).enabled}
+  return {preview: (await visualEditor.preview(args)).previewEnabled}
 }
 
 /** Whether the page is in preview: for `<VisualEditor>` and click-to-edit annotations. */

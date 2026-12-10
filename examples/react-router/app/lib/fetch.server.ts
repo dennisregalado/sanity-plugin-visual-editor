@@ -1,4 +1,3 @@
-import {client, token} from './sanity.server'
 import {visualEditor} from './visual-editor.server'
 
 /**
@@ -10,11 +9,6 @@ export async function fetchSanity<T>(
   query: string,
   params: Record<string, unknown> = {},
 ): Promise<T> {
-  const {enabled, perspective} = await visualEditor.preview(args)
-  if (!enabled) return client.fetch<T>(query, params)
-  const hub = await visualEditor.hub(args) // null on Published or without a hub
-  if (hub) return hub.query<T>(query, params)
-  return client
-    .withConfig({token, perspective, useCdn: false, stega: false})
-    .fetch<T>(query, params)
+  const {client, hub} = await visualEditor.preview(args)
+  return hub ? hub.query<T>(query, params) : client.fetch<T>(query, params)
 }

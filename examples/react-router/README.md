@@ -16,8 +16,8 @@ against the library in this repository, so it breaks when the README's setup sto
 | `MAIN_DOCUMENTS`, search | `app/lib/routes.ts`                                                           |
 
 The preview hub Worker is the SvelteKit example's (`../sveltekit/workers/preview-hub`). The Studio
-is not part of the example; its `previewMode.enable` can stay at the Visual Editor tool's default
-(`/preview/enable`), and use the same `MAIN_DOCUMENTS` list for `resolve.mainDocuments`.
+is not part of the example; set its `previewMode.enable` to `/api/preview-mode/enable` and use the
+same `MAIN_DOCUMENTS` list for `resolve.mainDocuments`.
 
 ## Run it
 
@@ -31,12 +31,13 @@ cd examples/react-router
 npm install
 cp .env.example .dev.vars   # fill in a Viewer token and a long random secret
 npm run check               # react-router typegen + tsc
-npm run build               # react-router build, a dry-run Worker bundle, and its size check
+npm run build               # react-router build, then a dry-run Worker bundle
+npm run check:size          # the Worker's gzipped size against its budget
 npm run dev                 # run the hub with `wrangler dev` alongside for live preview
 ```
 
-`npm run build` ends with `scripts/check-worker-size.mjs`, which fails when the site Worker grows
-past its budget: the bar and the Studio behind it must stay out of the server build (about 290 KiB
+`npm run check:size` (`scripts/check-worker-size.mjs`) fails when the site Worker grows past its
+budget: the bar and the Studio behind it must stay out of the server build (about 290 KiB
 gzipped today; with the bar in it, over 4 MiB).
 
 `.npmrc` sets `install-links`: the library is copied into `node_modules` like a registry install,

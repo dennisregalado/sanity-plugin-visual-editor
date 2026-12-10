@@ -1,0 +1,23 @@
+// The storefront Worker. `main` is the app's server entry (`src/server.ts`), which answers the
+// Visual Editor's routes ahead of TanStack Start. `vite build` writes the deployable config next
+// to the build output, and `wrangler deploy` finds it from there.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-tanstack-start",
+  "main": "src/server.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [
+    // Short `/p/<code>` preview links. Replace the id with your namespace's
+    // (`wrangler kv namespace create PREVIEW_LINKS`).
+    {"binding": "PREVIEW_LINKS", "id": "00000000000000000000000000000000"},
+  ],
+  // The realtime preview hub Worker (`../sveltekit/workers/preview-hub`). Deploy it first.
+  "services": [{"binding": "PREVIEW_HUB", "service": "example-preview-hub"}],
+  // Non-secret config. Set the secrets with `wrangler secret put` (and in `.dev.vars` for dev):
+  // SANITY_API_READ_TOKEN, VISUAL_EDITOR_SECRET, and PREVIEW_HUB_SECRET (the hub's, if set).
+  "vars": {
+    "SANITY_PROJECT_ID": "your-project-id",
+    "SANITY_DATASET": "production",
+  },
+}

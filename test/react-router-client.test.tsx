@@ -45,7 +45,7 @@ const bar = vi.hoisted(() => ({
   mounted: [] as {element: HTMLElement; data: unknown}[],
   unmounted: 0,
 }))
-vi.mock('#react-router-bar', () => ({
+vi.mock('#visual-editor-bar', () => ({
   mountPreviewBar: (element: HTMLElement, data: unknown) => {
     bar.mounted.push({element, data})
     return () => {

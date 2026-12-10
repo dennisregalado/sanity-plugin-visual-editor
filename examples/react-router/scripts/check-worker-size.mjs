@@ -1,12 +1,12 @@
-// Fails when the site Worker's upload grows past a budget. Runs at the end of `npm run build`: it
+// Fails when the site Worker's upload grows past a budget. Run after `npm run build`: it
 // measures the dry-run bundle in `.wrangler/dry-run` the way `wrangler deploy` reports it (the
 // modules gzipped together). Cloudflare's limit is 3 MiB gzipped on the Workers Free plan and
 // 10 MiB on paid plans.
 //
 // The budget sits a little above what the example builds today (about 290 KiB: React DOM's
 // server renderer, React Router, `@sanity/client` and the library's server). A jump usually means
-// browser-only code reached the server build: `react-router/client` imports the bar as
-// `#react-router-bar` so the Worker gets a stub in its place, not the bar and the Sanity Studio
+// browser-only code reached the server build: `PreviewBarFrame` imports the bar as
+// `#visual-editor-bar` so the Worker gets a stub in its place, not the bar and the Sanity Studio
 // behind it.
 import {readdirSync, readFileSync} from 'node:fs'
 import {join} from 'node:path'

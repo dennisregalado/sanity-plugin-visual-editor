@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "react-router build && wrangler deploy --dry-run --outdir .wrangler/dry-run && node scripts/check-worker-size.mjs",
+    "build": "react-router build && wrangler deploy --dry-run --outdir .wrangler/dry-run",
     "check": "react-router typegen && tsc --noEmit",
+    "check:size": "node scripts/check-worker-size.mjs",
     "deploy": "react-router build && wrangler deploy",
     "dev": "react-router dev",
     "preview": "react-router build && vite preview"

@@ -11,6 +11,7 @@ import type {PreviewClient} from '../src/server'
 import {signEditorSession} from '../src/server/link-session'
 import {createReactRouterVisualEditor} from '../src/react-router'
 import {createSvelteKitVisualEditor} from '../src/sveltekit'
+import {createVisualEditorHandler} from '../src/server/visual-editor-handler'
 
 const next = vi.hoisted(() => ({draft: true, cookies: new Map<string, string>()}))
 
@@ -74,14 +75,27 @@ const nextjs: Driver = async (path, init, session) => {
   return handler(request, {params: Promise.resolve({action: path.split('/')[2]?.split('?')[0]})})
 }
 
+// TanStack Start (and any framework without a preview mode): the neutral handler, called from the
+// app's server entry. The editor session cookie is the preview cookie.
+const handler: Driver = async (path, init, session) => {
+  const editor = createVisualEditorHandler({...config, client})
+  const headers = new Headers(init.headers)
+  if (session === 'editor') {
+    headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
+  }
+  const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
+  return response ?? new Response('page', {status: 299})
+}
+
+// React Router: the same handler behind its thin adapter, called from the Worker entry.
 const reactRouter: Driver = async (path, init, session) => {
   const editor = createReactRouterVisualEditor({...config, client})
   const headers = new Headers(init.headers)
-  // React Router has no preview mode of its own: an editor holds the signed editor session.
-  if (session === 'editor')
+  if (session === 'editor') {
     headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
-  const request = new Request(new URL(path, ORIGIN), {...init, headers})
-  return (await editor.handle(request)) ?? new Response('page', {status: 299})
+  }
+  const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
+  return response ?? new Response('page', {status: 299})
 }
 
 const post = (body: unknown, origin = ORIGIN): RequestInit => ({
@@ -93,6 +107,7 @@ const post = (body: unknown, origin = ORIGIN): RequestInit => ({
 describe.each([
   ['SvelteKit', sveltekit],
   ['Next.js', nextjs],
+  ['TanStack Start (neutral handler)', handler],
   ['React Router', reactRouter],
 ])('%s adapter', (_name, request) => {
   beforeEach(() => {

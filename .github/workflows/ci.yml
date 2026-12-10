@@ -46,8 +46,11 @@ jobs:
           - example: next
             # next build through OpenNext, then a dry-run bundle of the site Worker
             build: build:worker
+          - example: tanstack-start
+            # vite build (Cloudflare Vite plugin), then a dry-run bundle of the site Worker
+            build: build
           - example: react-router
-            # react-router build, then a dry-run bundle of the site Worker and its size budget
+            # react-router build (Cloudflare Vite plugin), then a dry-run bundle of the site Worker
             build: build
     env:
       NEXT_TELEMETRY_DISABLED: '1'
@@ -83,8 +86,8 @@ jobs:
         working-directory: examples/${{ matrix.example }}
         run: npm run ${{ matrix.build }}
       # The site Worker must stay deployable on the Workers Free plan (3 MiB gzipped): fails when
-      # browser-only code (the bar, the Studio) reaches Next's server build again.
+      # browser-only code (the bar, the Studio) reaches an example's server build again.
       - name: Worker size budget
-        if: matrix.example == 'next'
-        working-directory: examples/next
+        if: matrix.example == 'next' || matrix.example == 'tanstack-start' || matrix.example == 'react-router'
+        working-directory: examples/${{ matrix.example }}
         run: npm run check:size

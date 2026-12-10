@@ -8,6 +8,7 @@ const entries = {
   './sveltekit': 'sveltekit/index',
   './next': 'next/index',
   './next/client': 'next/client',
+  './react': 'react/index',
   './react-router': 'react-router/index',
   './react-router/client': 'react-router/client',
   './studio': 'studio/index',
@@ -20,7 +21,7 @@ export default defineConfig({
   exports: Object.fromEntries(
     Object.entries(entries).map(([subpath, source]) => {
       const out = subpath === '.' ? 'index' : subpath.slice(2).replace('/', '-')
-      const ext = source.endsWith('/client') ? 'tsx' : 'ts'
+      const ext = source.endsWith('/client') || source === 'react/index' ? 'tsx' : 'ts'
       return [
         subpath,
         {source: `./src/${source}.${ext}`, import: `./dist/${out}.js`, default: `./dist/${out}.js`},
@@ -28,10 +29,10 @@ export default defineConfig({
     }),
   ),
   // `next/client`'s server stand-in for the bar, reached only through `imports` (`#next-bar`).
-  // `react-router/client`'s, reached as `#react-router-bar`.
+  // `react`'s, reached through `#visual-editor-bar`.
   bundles: [
     {source: './src/next/bar-server.ts', import: './dist/next-bar-server.js'},
-    {source: './src/react-router/bar-server.ts', import: './dist/react-router-bar-server.js'},
+    {source: './src/react/bar-server.ts', import: './dist/react-bar-server.js'},
   ],
   // Framework packages stay imports in the output.
   // Kept as bare specifiers: Next swaps `next/headers` and `next/navigation` for route-handler
@@ -40,7 +41,7 @@ export default defineConfig({
     neverBundle: [
       // Resolved by the app's bundler from `package.json` `imports`, per environment.
       /^#next-bar$/,
-      /^#react-router-bar$/,
+      /^#visual-editor-bar$/,
       /^@sveltejs\/kit(\/.*)?$/,
       /^next(\/.*)?$/,
       /^react-router(\/.*)?$/,

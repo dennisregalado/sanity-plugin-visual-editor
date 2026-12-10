@@ -2,12 +2,12 @@ import {defineConfig} from 'vitest/config'
 
 export default defineConfig({
   // The Workers runtime module, for the Cloudflare preview hub tests.
-  // `#react-router-bar` (package.json `imports`) points at `dist`; tests use the source, as tsconfig's
+  // `#visual-editor-bar` (package.json `imports`) points at `dist`; tests use the source, as tsconfig's
   // `paths` types it.
   resolve: {
     alias: {
       'cloudflare:workers': '/test/stubs/cloudflare-workers.ts',
-      '#react-router-bar': '/src/bar/index.ts',
+      '#visual-editor-bar': '/src/bar/index.ts',
     },
   },
   test: {include: ['test/**/*.test.{ts,tsx}']},

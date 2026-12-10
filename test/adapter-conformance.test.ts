@@ -10,6 +10,7 @@ import {memoryStore} from '../src/core/preview-links'
 import type {PreviewClient} from '../src/server'
 import {signEditorSession} from '../src/server/link-session'
 import {createSvelteKitVisualEditor} from '../src/sveltekit'
+import {createVisualEditorHandler} from '../src/server/visual-editor-handler'
 
 const next = vi.hoisted(() => ({draft: true, cookies: new Map<string, string>()}))
 
@@ -73,6 +74,18 @@ const nextjs: Driver = async (path, init, session) => {
   return handler(request, {params: Promise.resolve({action: path.split('/')[2]?.split('?')[0]})})
 }
 
+// TanStack Start (and any framework without a preview mode): the neutral handler, called from the
+// app's server entry. The editor session cookie is the preview cookie.
+const handler: Driver = async (path, init, session) => {
+  const editor = createVisualEditorHandler({...config, client})
+  const headers = new Headers(init.headers)
+  if (session === 'editor') {
+    headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
+  }
+  const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
+  return response ?? new Response('page', {status: 299})
+}
+
 const post = (body: unknown, origin = ORIGIN): RequestInit => ({
   method: 'POST',
   headers: {origin},
@@ -82,6 +95,7 @@ const post = (body: unknown, origin = ORIGIN): RequestInit => ({
 describe.each([
   ['SvelteKit', sveltekit],
   ['Next.js', nextjs],
+  ['TanStack Start (neutral handler)', handler],
 ])('%s adapter', (_name, request) => {
   beforeEach(() => {
     next.draft = true

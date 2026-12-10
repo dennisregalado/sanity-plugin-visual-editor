@@ -1,8 +1,11 @@
 /** Test harness for the preview hub: a fake Sanity API, a hub instance and a fake WebSocket. */
+import {serialize} from 'node:v8'
+
 import {evaluate, parse} from 'groq-js'
 import {vi} from 'vitest'
 
 import {PreviewHub, type PreviewHubEnv} from '../../src/cloudflare'
+import type {HubStorage} from '../../src/cloudflare/store'
 
 export type Doc = {_id: string; _type: string; [field: string]: unknown}
 
@@ -32,13 +35,25 @@ export function fakeSanity(docs: Doc[]) {
     listen: null as ReadableStreamDefaultController<Uint8Array> | null,
     /** Connections opened per stream. */
     connects: {listen: 0, live: 0},
+    /** Raw (mirror) queries: the bulk load, `{_id, _rev}` manifests and fetches by ID. */
+    raw: {bulk: 0, manifest: 0, ids: 0},
+    /** Send `welcome` when `/listen` connects, as Sanity does. */
+    welcome: true,
     /** When each stream connection opened (`performance.now()`). */
     connectedAt: {listen: [] as number[], live: [] as number[]},
     /** A `/listen` mutation with its result: a save the mirror sees before the query API. */
     sendMutation(doc: Doc) {
       sanity.listen!.enqueue(
         encoder.encode(
-          `event: mutation\ndata: ${JSON.stringify({documentId: doc._id, transition: 'update', result: doc})}\n\n`,
+          `event: mutation\ndata: ${JSON.stringify({documentId: doc._id, transition: 'update', result: doc, timestamp: doc._updatedAt})}\n\n`,
+        ),
+      )
+    },
+    /** A `/listen` deletion. */
+    sendDelete(id: string, timestamp?: string) {
+      sanity.listen!.enqueue(
+        encoder.encode(
+          `event: mutation\ndata: ${JSON.stringify({documentId: id, transition: 'disappear', timestamp})}\n\n`,
         ),
       )
     },
@@ -79,14 +94,19 @@ export function fakeSanity(docs: Doc[]) {
         if (kind === 'listen') {
           sanity.listenUrl = url
           sanity.listen = controller
+          if (sanity.welcome) controller.enqueue(encoder.encode('event: welcome\ndata: {}\n\n'))
         } else sanity.live = controller
         return new Response(body)
       }
       const {query, params} = JSON.parse(String(init.body))
       if (url.searchParams.get('perspective') === 'raw') {
         if (query.startsWith('*[!(')) {
+          sanity.raw[query.endsWith('{_id, _rev}') ? 'manifest' : 'bulk']++
           if (sanity.failRaw) return new Response('boom', {status: 500})
           await sanity.gate
+        } else if (query === '*[_id in $ids]' && Array.isArray(params?.ids) && params.ids.length) {
+          if (!params.ids.every((id: string) => typeof id === 'string')) throw new Error('ids')
+          sanity.raw.ids++
         }
       } else {
         const n = ++sanity.queries
@@ -123,8 +143,15 @@ export function hubEnv(vars: Partial<PreviewHubEnv> = {}): PreviewHubEnv {
   }
 }
 
-export function createHub(vars: Partial<PreviewHubEnv> = {}) {
-  const hub = new PreviewHub({id: {name: 'drafts|v1'}, waitUntil: () => {}}, hubEnv(vars))
+/**
+ * Create a hub instance. Pass the `storage` of an earlier one to start as a new instance after an
+ * eviction or a deploy would (its memory gone, its storage kept).
+ */
+export function createHub(
+  vars: Partial<PreviewHubEnv> = {},
+  {storage = new FakeStorage(), name = 'drafts'}: {storage?: FakeStorage; name?: string} = {},
+) {
+  const hub = new PreviewHub({id: {name}, waitUntil: () => {}, storage}, hubEnv(vars))
   const entry = async () => {
     const response = await hub.fetch(new Request('https://hub/bench'))
     const {keys} = (await response.json()) as {keys: {local: string; mismatches: number}[]}
@@ -132,7 +159,119 @@ export function createHub(vars: Partial<PreviewHubEnv> = {}) {
   }
   const stats = async () =>
     (await (await hub.fetch(new Request('https://hub/stats'))).json()) as Record<string, any>
-  return {hub, entry, stats}
+  return {hub, entry, stats, storage}
+}
+
+/** The size Durable Object storage checks: the value's V8 (structured clone) serialization. */
+function storedBytes(value: unknown): number {
+  return serialize(value).length
+}
+
+/**
+ * Durable Object storage (the key-value API) in memory, with the documented limits (Cloudflare,
+ * 2026-12): 128 keys per `put`/`delete`; SQLite-backed, key and value together at most 8 MB;
+ * key-value-backed, keys at most 2,048 bytes and values 131,072. An oversized `put` throws a
+ * `RangeError` before anything is written. Values are structured-cloned, as stored values are.
+ */
+export class FakeStorage implements HubStorage {
+  readonly data = new Map<string, unknown>()
+  alarm: number | null = null
+  rowsRead = 0
+  rowsWritten = 0
+  /** Make every read, or every write, reject. */
+  failReads = false
+  failWrites = false
+  /** `put` calls made with `allowUnconfirmed` (every write should be). */
+  unconfirmed = 0
+  confirmed = 0
+  readonly backend: 'sqlite' | 'kv'
+
+  constructor(backend: 'sqlite' | 'kv' = 'sqlite') {
+    this.backend = backend
+  }
+
+  get sql(): {databaseSize: number} {
+    if (this.backend === 'kv') throw new Error('SQL is not enabled for this Durable Object class.')
+    return {databaseSize: 4096}
+  }
+
+  #read() {
+    if (this.failReads) throw new Error('storage read failed')
+  }
+
+  #write(options?: {allowUnconfirmed?: boolean}) {
+    if (this.failWrites) throw new Error('storage write failed')
+    if (options?.allowUnconfirmed) this.unconfirmed++
+    else this.confirmed++
+  }
+
+  async get<T>(key: string): Promise<T | undefined> {
+    this.#read()
+    this.rowsRead++
+    return structuredClone(this.data.get(key)) as T | undefined
+  }
+
+  async list<T>(options: {prefix?: string; startAfter?: string; limit?: number}) {
+    this.#read()
+    const keys = [...this.data.keys()]
+      .filter((key) => !options.prefix || key.startsWith(options.prefix))
+      .filter((key) => options.startAfter === undefined || key > options.startAfter)
+      .sort()
+      .slice(0, options.limit ?? Infinity)
+    this.rowsRead += keys.length
+    return new Map(keys.map((key) => [key, structuredClone(this.data.get(key)) as T]))
+  }
+
+  async put(entries: Record<string, unknown>, options?: {allowUnconfirmed?: boolean}) {
+    this.#write(options)
+    const keys = Object.keys(entries)
+    if (keys.length > 128) throw new RangeError('Maximum number of keys in a put is 128')
+    for (const key of keys) {
+      const keyBytes = new TextEncoder().encode(key).length
+      const valueBytes = storedBytes(entries[key])
+      if (this.backend === 'sqlite' && keyBytes + valueBytes > 8_000_000) {
+        throw new RangeError('Key and value combined cannot exceed 8 MB')
+      }
+      if (this.backend === 'kv' && keyBytes > 2_048) throw new RangeError('Keys too long')
+      if (this.backend === 'kv' && valueBytes > 131_072) {
+        throw new RangeError('Values cannot be larger than 131072 bytes.')
+      }
+    }
+    for (const key of keys) this.data.set(key, structuredClone(entries[key]))
+    this.rowsWritten += keys.length
+  }
+
+  async delete(keys: string[], options?: {allowUnconfirmed?: boolean}) {
+    this.#write(options)
+    if (keys.length > 128) throw new RangeError('Maximum number of keys in a delete is 128')
+    let deleted = 0
+    for (const key of keys) if (this.data.delete(key)) deleted++
+    this.rowsWritten += keys.length
+    return deleted
+  }
+
+  async deleteAll(options?: {allowUnconfirmed?: boolean}) {
+    this.#write(options)
+    this.data.clear()
+    // Compatibility date 2026-02-24 or later: the alarm goes too.
+    this.alarm = null
+  }
+
+  async setAlarm(time: number, options?: {allowUnconfirmed?: boolean}) {
+    this.#write(options)
+    this.alarm = time
+    this.rowsWritten++
+  }
+
+  async deleteAlarm(options?: {allowUnconfirmed?: boolean}) {
+    this.#write(options)
+    this.alarm = null
+  }
+
+  /** Saved document IDs. */
+  docIds(): string[] {
+    return [...this.data.keys()].filter((key) => key.startsWith('d:')).map((key) => key.slice(2))
+  }
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

@@ -181,8 +181,13 @@ export function setCookieHeader(request: Request, name: string, value: string) {
   return `${name}=${encodeURIComponent(value)}; ${previewCookieAttributes(request)}`
 }
 
+/**
+ * Deletes a cookie with both `Max-Age=0` and a past `Expires`. Next.js rewrites a route handler's
+ * `Set-Cookie` headers and drops `Max-Age=0` on the way, which left an empty session cookie behind;
+ * `Expires` survives the rewrite.
+ */
 export function deleteCookieHeader(request: Request, name: string) {
-  return `${name}=; Max-Age=0; ${previewCookieAttributes(request)}`
+  return `${name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; ${previewCookieAttributes(request)}`
 }
 
 /**

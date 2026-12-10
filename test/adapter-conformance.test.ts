@@ -9,6 +9,7 @@ import {RELEASES_QUERY} from '../src/core/perspective'
 import {memoryStore} from '../src/core/preview-links'
 import type {PreviewClient} from '../src/server'
 import {signEditorSession} from '../src/server/link-session'
+import {createReactRouterVisualEditor} from '../src/react-router'
 import {createSvelteKitVisualEditor} from '../src/sveltekit'
 
 const next = vi.hoisted(() => ({draft: true, cookies: new Map<string, string>()}))
@@ -73,6 +74,16 @@ const nextjs: Driver = async (path, init, session) => {
   return handler(request, {params: Promise.resolve({action: path.split('/')[2]?.split('?')[0]})})
 }
 
+const reactRouter: Driver = async (path, init, session) => {
+  const editor = createReactRouterVisualEditor({...config, client})
+  const headers = new Headers(init.headers)
+  // React Router has no preview mode of its own: an editor holds the signed editor session.
+  if (session === 'editor')
+    headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
+  const request = new Request(new URL(path, ORIGIN), {...init, headers})
+  return (await editor.handle(request)) ?? new Response('page', {status: 299})
+}
+
 const post = (body: unknown, origin = ORIGIN): RequestInit => ({
   method: 'POST',
   headers: {origin},
@@ -82,6 +93,7 @@ const post = (body: unknown, origin = ORIGIN): RequestInit => ({
 describe.each([
   ['SvelteKit', sveltekit],
   ['Next.js', nextjs],
+  ['React Router', reactRouter],
 ])('%s adapter', (_name, request) => {
   beforeEach(() => {
     next.draft = true

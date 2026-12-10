@@ -1,0 +1,32 @@
+{
+  "name": "example-react-router",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "react-router build && wrangler deploy --dry-run --outdir .wrangler/dry-run && node scripts/check-worker-size.mjs",
+    "check": "react-router typegen && tsc --noEmit",
+    "deploy": "react-router build && wrangler deploy",
+    "dev": "react-router dev",
+    "preview": "react-router build && vite preview"
+  },
+  "dependencies": {
+    "@sanity/client": "^8.18.0",
+    "isbot": "^5.2.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^7.18.7",
+    "sanity-plugin-visual-editor": "file:../..",
+    "styled-components": "^6.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@react-router/dev": "^7.18.7",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
+  }
+}

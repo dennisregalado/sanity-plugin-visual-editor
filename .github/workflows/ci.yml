@@ -46,6 +46,9 @@ jobs:
           - example: next
             # next build through OpenNext, then a dry-run bundle of the site Worker
             build: build:worker
+          - example: react-router
+            # react-router build, then a dry-run bundle of the site Worker and its size budget
+            build: build
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       WRANGLER_SEND_METRICS: 'false'

@@ -16,7 +16,10 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     // `package.json` `imports`: the bar in the browser, a stub on the server. Typed as the bar.
-    "paths": {"#next-bar": ["./src/bar/index.ts"]},
+    "paths": {
+      "#next-bar": ["./src/bar/index.ts"],
+      "#visual-editor-bar": ["./src/bar/index.ts"]
+    },
 
     // Don't emit by default, pkg-utils will ignore this when generating .d.ts files
     "noEmit": true

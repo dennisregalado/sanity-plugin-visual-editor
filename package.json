@@ -1,7 +1,7 @@
 {
   "name": "sanity-plugin-visual-editor",
   "version": "2.0.1",
-  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit and Next.js.",
+  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit, Next.js and TanStack Start.",
   "keywords": [
     "sanity",
     "preview",
@@ -9,7 +9,8 @@
     "visual-editing",
     "content-releases",
     "sveltekit",
-    "nextjs"
+    "nextjs",
+    "tanstack-start"
   ],
   "homepage": "https://github.com/dennisregalado/sanity-plugin-visual-editor#readme",
   "bugs": {
@@ -52,6 +53,10 @@
       "source": "./src/next/client.tsx",
       "default": "./dist/next-client.js"
     },
+    "./react": {
+      "source": "./src/react/index.tsx",
+      "default": "./dist/react.js"
+    },
     "./studio": {
       "source": "./src/studio/index.ts",
       "default": "./dist/studio.js"
@@ -66,6 +71,13 @@
     "#next-bar": {
       "browser": "./dist/bar.js",
       "default": "./dist/next-bar-server.js"
+    },
+    "#visual-editor-bar": {
+      "workerd": "./dist/react-bar-server.js",
+      "worker": "./dist/react-bar-server.js",
+      "node": "./dist/react-bar-server.js",
+      "browser": "./dist/bar.js",
+      "default": "./dist/react-bar-server.js"
     }
   },
   "types": "./dist/index.d.ts",
@@ -154,6 +166,7 @@
       "./sveltekit": "./dist/sveltekit.js",
       "./next": "./dist/next.js",
       "./next/client": "./dist/next-client.js",
+      "./react": "./dist/react.js",
       "./studio": "./dist/studio.js",
       "./cloudflare": "./dist/cloudflare.js",
       "./package.json": "./package.json"

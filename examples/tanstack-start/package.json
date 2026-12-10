@@ -1,0 +1,33 @@
+{
+  "name": "example-tanstack-start",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && wrangler deploy --dry-run",
+    "check": "tsc --noEmit",
+    "check:size": "node scripts/check-worker-size.mjs",
+    "deploy": "vite build && wrangler deploy",
+    "dev": "vite dev",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@sanity/client": "^8.18.0",
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-start": "1.170.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sanity-plugin-visual-editor": "file:../..",
+    "styled-components": "^6.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.72.1",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
+  }
+}

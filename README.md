@@ -1,6 +1,6 @@
 # sanity-plugin-visual-editor
 
-Visual Editor, preview bar, click-to-edit overlays, short preview links, and Cloudflare realtime live edits for **Sanity + SvelteKit** and **Next.js**.
+Visual Editor, preview bar, click-to-edit overlays, short preview links, and Cloudflare realtime live edits for **Sanity + SvelteKit**, **Next.js** and **TanStack Start**.
 
 ## What you get
 
@@ -33,7 +33,7 @@ Upgrading a Studio from v6? Follow Sanity's [v6 to v7 guide](https://www.sanity.
 bun add sanity@^7 react@^19.3.1 react-dom@^19.3.1 styled-components@^6.7.0 sanity-plugin-visual-editor@^2
 ```
 
-Complete, buildable apps for each guide live in [`examples/sveltekit`](./examples/sveltekit) and [`examples/next`](./examples/next); CI builds both on every change. The snippets below show the wiring; the examples define everything around it (the Sanity client, env vars, route lists, Worker configs).
+Complete, buildable apps for each guide live in [`examples/sveltekit`](./examples/sveltekit), [`examples/next`](./examples/next) and [`examples/tanstack-start`](./examples/tanstack-start); CI builds them on every change. The snippets below show the wiring; the examples define everything around it (the Sanity client, env vars, route lists, Worker configs).
 
 ## Quick Start (SvelteKit × Sanity × Cloudflare)
 
@@ -379,9 +379,123 @@ For `next dev`, call `initOpenNextCloudflareForDev({configPath: './wrangler.dev.
 
 The bar and the Studio search inside it load only in the browser: Next's server build gets a stub in their place (the package's `browser` import condition), so they add nothing to the site Worker. The example's Worker uploads about 1.25 MiB gzipped, within the Workers Free plan's 3 MiB.
 
+## Quick Start (TanStack Start × Sanity × Cloudflare)
+
+TanStack Start has no preview mode of its own, so it needs no adapter: the framework-neutral `createVisualEditorHandler` is the whole server. Its `fetch` answers every Visual Editor route ahead of the app, and `preview(request)` gives loaders the client to read with. Preview mode is the plugin's own signed cookies: an editor session, set when the Studio turns preview on, and the link session a short link leaves. Only an editor session can mint short links.
+
+### 1. Sanity Studio
+
+The same `visualEditor({...})` as above, with `previewMode: {enable: '/api/preview-mode/enable'}`.
+
+### 2. Server config (`src/lib/visual-editor.server.ts`)
+
+```ts
+import {env} from 'cloudflare:workers'
+import {createVisualEditorHandler, kvStore} from 'sanity-plugin-visual-editor/server'
+
+export const visualEditor = createVisualEditorHandler({
+  client: serverClient, // a server Sanity client with a read token
+  // Signs the editor and link sessions (the preview cookies) and live edits: any long random
+  // string. Without it, preview can't turn on.
+  secret: () => env.VISUAL_EDITOR_SECRET,
+  brand: {title: 'My Store'},
+  pageDocuments: MAIN_DOCUMENTS,
+  search: {routes, types},
+  links: {store: () => kvStore(env.PREVIEW_LINKS)},
+  hub: () => env.PREVIEW_HUB,
+  hubSecret: () => env.PREVIEW_HUB_SECRET,
+  // previewModePath: '/api/preview-mode', // `<path>/enable` for the Studio, `<path>/disable`
+})
+```
+
+### 3. Server entry (`src/server.ts`, `main` in `wrangler.jsonc`)
+
+```ts
+import handler, {createServerEntry} from '@tanstack/react-start/server-entry'
+import {visualEditor} from './lib/visual-editor.server'
+
+export default createServerEntry({
+  async fetch(request, opts) {
+    return (await visualEditor.fetch(request)) ?? handler.fetch(request, opts)
+  },
+})
+```
+
+Set `"main": "src/server.ts"` in `wrangler.jsonc`: the Cloudflare Vite plugin builds the Worker from `main`. Answering ahead of Start also lets the preview hub's WebSocket upgrades through.
+
+### 4. Loaders: server functions
+
+```ts
+import {createServerFn} from '@tanstack/react-start'
+import {getRequest} from '@tanstack/react-start/server'
+
+export const getPreview = createServerFn().handler(async () => ({
+  preview: (await visualEditor.preview(getRequest())).previewEnabled,
+}))
+
+export const getPreviewBar = createServerFn().handler(async () => {
+  const data = await visualEditor.loadBar(getRequest()) // carries the server config
+  if (!data) throw notFound()
+  return data
+})
+
+export const getHomepage = createServerFn().handler(async () => {
+  // In preview: drafts in the bar's perspective, through the hub (unsaved Studio edits included).
+  const {previewEnabled, client, hub} = await visualEditor.preview(getRequest())
+  const data = hub ? await hub.query(QUERY) : await client.fetch(QUERY)
+  return {data, preview: previewEnabled}
+})
+```
+
+### 5. Root layout (`src/routes/__root.tsx`)
+
+```tsx
+import {VisualEditorHost} from 'sanity-plugin-visual-editor/react'
+
+// Route: `loader: () => getPreview()`
+function RootLayout() {
+  const {preview} = Route.useLoaderData()
+  const router = useRouter()
+  const path = useLocation({select: (location) => location.pathname + location.searchStr})
+  return (
+    <>
+      <Outlet />
+      <VisualEditorHost
+        enabled={preview}
+        position="top"
+        refresh={() => router.invalidate()}
+        navigate={(href) => router.navigate({href})}
+        path={path}
+      />
+    </>
+  )
+}
+```
+
+Give the site's layout route an `errorComponent`, so a failing page renders under the root layout and the bar stays up.
+
+### 6. Preview bar page (`src/routes/[__visual-editor].tsx`)
+
+```tsx
+import {PreviewBarFrame} from 'sanity-plugin-visual-editor/react'
+
+export const Route = createFileRoute('/__visual-editor')({
+  loader: () => getPreviewBar(),
+  component: () => <PreviewBarFrame data={Route.useLoaderData()} />,
+})
+```
+
+The brackets keep the leading underscores in the path. Keep site chrome out of this route (the example puts it in a pathless `_site` layout). `PreviewBarFrame` loads the bar only in the browser: server builds get a stub in its place (the package's `workerd`/`worker`/`node` import conditions), so the bar and the Studio add nothing to the Worker. The example's Worker uploads about 325 KiB gzipped.
+
+Deploy the hub Worker from step 7 of the SvelteKit guide and bind it as `PREVIEW_HUB`, as for Next.js.
+
 ## Other frameworks
 
-The server is framework-neutral: web `Request` in, web `Response` out. The SvelteKit and Next.js entries are thin adapters over it, and both are held to the same conformance tests. An adapter supplies three things: the request's preview state, and how to turn preview on (for a short link) and off.
+The server is framework-neutral: web `Request` in, web `Response` out. The SvelteKit and Next.js entries are thin adapters over it, and every adapter is held to the same conformance tests.
+
+A framework without a preview mode of its own (TanStack Start, React Router, Hono, a plain Worker) uses `createVisualEditorHandler` as in the TanStack Start guide: call its `fetch` ahead of the app, read with `preview(request)` in loaders, and render the bar page and host with `sanity-plugin-visual-editor/react` (React) or `mountPreviewBar` from `/bar` and `connectVisualEditor` from `/host`.
+
+A framework that has its own preview cookie writes a small adapter instead. It supplies three things: the request's preview state, and how to turn preview on (for a short link) and off.
 
 ```ts
 import {
@@ -399,6 +513,7 @@ const adapter: VisualEditorAdapter = {
     client, // a server Sanity client with a read token
     previewEnabled: isPreview(request), // your framework's preview cookie
     perspective: parsePerspective(readCookie(request, PERSPECTIVE_COOKIE)),
+    // `editor: false` unless the request proves an editor (see the Security notes)
   }),
   enablePreview: (headers, request, link) => headers.append('set-cookie', previewCookie(link)),
   disablePreview: (headers) => headers.append('set-cookie', clearPreviewCookie()),
@@ -418,7 +533,8 @@ The bar's page renders `mountPreviewBar(element, await editor.loadBar(context))`
 
 ## Security notes
 
-- **Secrets.** `signingSecret` (SvelteKit) and `secret` (Next.js) sign short-link sessions, live tickets and live edits. Use a long random string and keep it out of the client bundle.
+- **Secrets.** `signingSecret` (SvelteKit) and `secret` (Next.js, `createVisualEditorHandler`) sign short-link sessions, live tickets and live edits. Use a long random string and keep it out of the client bundle.
+- **`createVisualEditorHandler`** (TanStack Start) has no shared preview cookie: preview is an editor session, signed with `secret` and set only after `validatePreviewUrl` checks the Studio's preview secret, or a link session. Rotating `secret` ends every session.
 - **Short links** never carry a secret. A session opened from one can preview until the link expires and can't mint links of its own.
 - **Next.js draft mode** is one cookie whose value is fixed per build, so a link's recipient who copies it by hand keeps draft mode until the next deploy. Redeploy to revoke.
 - **State-changing endpoints** accept same-origin requests only (the `Origin` header must name the site's host).
@@ -430,11 +546,12 @@ The bar's page renders `mountPreviewBar(element, await editor.loadBar(context))`
 | `sanity-plugin-visual-editor`                       | Core helpers (`sanityAttr`, `createSanityAttr`, `STUDIO_PREVIEW_PARAM`, protocol & path utilities)               |
 | `sanity-plugin-visual-editor/studio`                | Sanity Studio plugin (`visualEditor`, `liveEditPlugin`, `defineLocations`, `defineDocuments`)                    |
 | `sanity-plugin-visual-editor/sveltekit`             | SvelteKit factory & hook (`createSvelteKitVisualEditor`, `handleVisualEditor`)                                   |
-| `sanity-plugin-visual-editor/server`                | Framework-neutral server: `createVisualEditor`, `createPreviewRoutes`, `VisualEditorAdapter`, `kvStore`          |
+| `sanity-plugin-visual-editor/server`                | Framework-neutral server: `createVisualEditorHandler`, `createVisualEditor`, `createPreviewRoutes`, `kvStore`    |
 | `sanity-plugin-visual-editor/host`                  | Storefront host, click-to-edit overlays, & realtime subscriber (`connectVisualEditor`, `subscribePreviewEvents`) |
 | `sanity-plugin-visual-editor/bar`                   | React + `@sanity/ui` bar UI (`mountPreviewBar`)                                                                  |
 | `sanity-plugin-visual-editor/cloudflare`            | Cloudflare Durable Object `PreviewHub` + Worker fetch handler                                                    |
 | `sanity-plugin-visual-editor/next` & `/next/client` | Next.js App Router adapter                                                                                       |
+| `sanity-plugin-visual-editor/react`                 | React components for any router: `VisualEditorHost`, `PreviewBarFrame` (TanStack Start)                          |
 
 ## Verification
 

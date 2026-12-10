@@ -46,7 +46,10 @@ export const targets: Target[] = [
     name: 'sveltekit',
     dir: 'sveltekit',
     port: 4311,
-    command: 'npx vite dev --port 4311 --strictPort',
+    // `svelte-kit sync` first: on a fresh checkout Vite's dependency scan can otherwise run before
+    // `.svelte-kit/` exists, skip pre-bundling, and reload the page mid-test when the browser
+    // asks for a dependency it hasn't bundled yet.
+    command: 'npx svelte-kit sync && npx vite dev --port 4311 --strictPort',
     env: {
       ...SECRETS,
       SANITY_PROJECT_ID: PROJECT_ID,

@@ -49,13 +49,21 @@ async function warm(target: Target) {
     const context = await browser.newContext({baseURL: origin})
     await isolateContext(context)
     const page = await context.newPage()
-    // Twice: the first pass may end in the dependency optimizer's reload.
+    // Twice: the first pass may end in the dependency optimizer's reload. Each pass takes the
+    // paths the tests do (a perspective switch, every menu) so whatever they load is bundled.
+    const bar = page.frameLocator('iframe[title="Sanity preview bar"]')
+    const nav = bar.getByRole('navigation', {name: 'Sanity preview'})
     for (let pass = 0; pass < 2; pass++) {
       await page.goto(previewUrl(target))
-      await page
-        .frameLocator('iframe[title="Sanity preview bar"]')
-        .getByRole('navigation', {name: 'Sanity preview'})
-        .waitFor({timeout: 90_000})
+      await nav.waitFor({timeout: 90_000})
+      await nav.getByRole('button', {name: /^Perspective: /}).click()
+      await bar.getByRole('menuitem', {name: /^Published\b/}).click()
+      await nav.getByRole('button', {name: 'Perspective: Published'}).waitFor()
+      for (const menu of ['Share preview', 'More preview options']) {
+        await nav.getByRole('button', {name: menu}).click()
+        await bar.getByRole('menuitem').first().waitFor()
+        await page.keyboard.press('Escape')
+      }
       // Not `networkidle`: preview pages keep a live-events request open.
       await page.goto('/pages/about')
       await page.locator('main h1').waitFor()

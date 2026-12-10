@@ -14,4 +14,9 @@ export const variables = defineEnvVars({
   VISUAL_EDITOR_SECRET: {
     description: 'Another long random string: signs short-link sessions and live edits.',
   },
+  SANITY_API_HOST: {
+    description:
+      'Optional, for the browser tests in `e2e/` only: a local mock of the Sanity API. Leave unset.',
+    schema: (value) => value || undefined,
+  },
 })

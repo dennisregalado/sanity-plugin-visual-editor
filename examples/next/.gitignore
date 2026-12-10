@@ -8,3 +8,5 @@ next-env.d.ts
 .env.*
 !.env.example
 .dev.vars
+# Written by `next dev` (its agent rules); not part of the example.
+/AGENTS.md

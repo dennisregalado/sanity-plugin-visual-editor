@@ -66,3 +66,4 @@ bun.lockb
 # Browser tests (`e2e/`): reports and failure output
 e2e/playwright-report
 e2e/test-results
+e2e/baseline-results

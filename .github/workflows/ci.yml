@@ -142,3 +142,18 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 14
+      # After a failure, every screenshot rendered by this runner, as the baselines to commit when a
+      # visual change is deliberate (see the README). Never fails the job by itself.
+      - name: Render the screenshot baselines
+        if: failure()
+        working-directory: e2e
+        run: >-
+          npx playwright test tests/bar-visual.spec.ts --update-snapshots=all --retries 0
+          --trace off --output baseline-results --reporter list || true
+      - name: Upload the rendered baselines
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-baselines-${{ matrix.example }}
+          path: e2e/tests/__screenshots__
+          retention-days: 14

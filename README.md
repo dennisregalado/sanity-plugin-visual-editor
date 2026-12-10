@@ -456,14 +456,9 @@ E2E_TARGETS=next npm test            # one example
 
 Move an example's `.dev.vars` aside first: Wrangler prefers it to the suite's settings. Ports 4310–4312 must be free.
 
-Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective switcher and action buttons share one baseline across every example (they must render the same pixels on every framework); the whole strip and the open menus have one per example. Baselines are rendered by Chromium on Linux, as CI runs it (`ubuntu-latest`); other systems render text differently, so update them on Linux, or take the `actual` images from a failed CI run's `playwright-report-<example>` artifact:
+Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective switcher and action buttons share one baseline across every example (they must render the same pixels on every framework); the whole strip and the open menus have one per example.
 
-```bash
-cd e2e
-E2E_TARGETS=sveltekit npm run test:update                      # rewrite the shared and SvelteKit baselines
-E2E_TARGETS=next npx playwright test --update-snapshots=missing # add a new example's own, keep the shared ones
-npm test                                                       # every example must match the shared ones
-```
+The committed baselines are the ones CI renders (Chromium on `ubuntu-latest`): text antialiasing differs between machines, even between Linux ones, so baselines rendered elsewhere fail in CI by a few pixels. When a screenshot fails, the job uploads `e2e-baselines-<example>`, every screenshot as that runner rendered it. For a deliberate visual change, push it, download those artifacts, check the images, and copy them into `e2e/tests/__screenshots__/` (a shared baseline must come out the same in every example's artifact). Locally, `npm run test:update` rewrites the baselines from your machine's rendering, which is useful for reviewing a change but not for committing.
 
 To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route and cookies) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
 

@@ -104,6 +104,8 @@ jobs:
         include:
           - example: sveltekit
           - example: next
+          - example: react-router
+          - example: tanstack-start
     env:
       E2E_TARGETS: ${{ matrix.example }}
       NEXT_TELEMETRY_DISABLED: '1'

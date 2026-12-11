@@ -17,6 +17,18 @@ const SECRETS = {
   VISUAL_EDITOR_SECRET: 'e2e-signing-secret-not-a-real-one',
 }
 
+/**
+ * What the examples on the neutral handler (`createVisualEditorHandler`) read from their Worker
+ * env, through the Cloudflare Vite plugin like SvelteKit's.
+ */
+const WORKERS_ENV = {
+  ...SECRETS,
+  SANITY_PROJECT_ID: PROJECT_ID,
+  SANITY_DATASET: DATASET,
+  SANITY_API_HOST: MOCK_SANITY_HOST,
+  CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true',
+}
+
 export type Target = {
   /** Playwright project name, and the `E2E_TARGETS` / CI matrix key. */
   name: string
@@ -32,7 +44,11 @@ export type Target = {
   editorCookies: string[]
   /** Cookies that hold a session opened from a short link. */
   linkCookies: string[]
-  /** Where the example puts the bar (checked by the screenshot tests). */
+  /**
+   * Where the example puts the bar (checked by the screenshot tests). Targets with the same
+   * placement share the whole-strip and open-menu baselines, so they must also configure the bar
+   * alike (search on or off).
+   */
   barPosition: 'top' | 'bottom'
   /**
    * Spec files only some adapters take part in, because the feature is theirs alone. Listed so
@@ -63,8 +79,8 @@ export const targets: Target[] = [
     editorCookies: ['__sanity_preview'],
     linkCookies: ['__sanity_preview_link'],
     barPosition: 'top', // `connectVisualEditor({position: 'top'})`, as the README shows
-    // `?studio-preview` (published content, no bar, for Studio thumbnails) is the SvelteKit
-    // handle's; the Next.js adapter has no equivalent.
+    // `?studio-preview`: published content, no bar, for Studio thumbnails. The Next.js adapter
+    // has no equivalent.
     extraSpecs: ['studio-preview.spec.ts'],
   },
   {
@@ -84,6 +100,30 @@ export const targets: Target[] = [
     linkCookies: ['__prerender_bypass', '__sanity_preview_link'],
     // `<PreviewBarHost />` has no placement option yet, so the bar is at the bottom.
     barPosition: 'bottom',
+  },
+  {
+    name: 'react-router',
+    dir: 'react-router',
+    port: 4313,
+    command: 'npx react-router dev --port 4313 --strictPort',
+    env: {...WORKERS_ENV},
+    enablePath: '/api/preview-mode/enable',
+    editorCookies: ['__sanity_preview_editor'],
+    linkCookies: ['__sanity_preview_link'],
+    barPosition: 'top', // `<VisualEditor position="top" />`
+    extraSpecs: ['studio-preview.spec.ts'],
+  },
+  {
+    name: 'tanstack-start',
+    dir: 'tanstack-start',
+    port: 4314,
+    command: 'npx vite dev --port 4314 --strictPort',
+    env: {...WORKERS_ENV},
+    enablePath: '/api/preview-mode/enable',
+    editorCookies: ['__sanity_preview_editor'],
+    linkCookies: ['__sanity_preview_link'],
+    barPosition: 'top', // `<VisualEditorHost position="top" />`
+    extraSpecs: ['studio-preview.spec.ts'],
   },
 ]
 

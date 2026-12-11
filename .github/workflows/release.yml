@@ -4,10 +4,14 @@ name: Release
 # package.json and writes CHANGELOG.md. It never publishes; merging that pull request is the
 # release, and publish.yml publishes it once CI passes on main.
 #
-# Pull requests opened with the default GITHUB_TOKEN don't trigger other workflows, so CI won't
-# run on the Version Packages pull request by itself. If CI is a required check, give the action a
-# GitHub App or fine-grained token (`GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}`), or push an
-# empty commit to the pull request's branch.
+# Opening that pull request needs one of:
+#   - the repository setting Settings > Actions > General > Workflow permissions >
+#     "Allow GitHub Actions to create and approve pull requests", or
+#   - a `RELEASE_TOKEN` secret: a fine-grained token or GitHub App token with contents and
+#     pull requests write access to this repository. With it, CI also runs on the pull request
+#     (pull requests opened with the default GITHUB_TOKEN don't trigger other workflows).
+# With neither, the job still pushes the `changeset-release/main` branch, and its summary links to
+# the page that opens the pull request by hand. Once the pull request exists, later runs update it.
 
 on:
   push:
@@ -30,10 +34,38 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Open or update the Version Packages pull request
+        id: changesets
+        continue-on-error: true
         uses: changesets/action@v1
         with:
           version: npm run version-packages
           commit: 'chore(release): version packages'
           title: 'chore(release): version packages'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      # The action pushes the release branch before it opens the pull request. If only the opening
+      # was refused (the setting above is off and there is no RELEASE_TOKEN), say how to finish by
+      # hand and pass; any other failure still fails the job.
+      - name: Explain how to open the pull request by hand
+        if: steps.changesets.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: changeset-release/main
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$owner:$BRANCH" --jq 'length')
+          parent=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq '.parents[0].sha' 2>/dev/null || true)
+          if [ "$open" != "0" ] || [ "$parent" != "$GITHUB_SHA" ]; then
+            echo "::error::The Version Packages step failed; see its log."
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1&title=chore(release)%3A%20version%20packages"
+          echo "::warning::The release branch is pushed, but GitHub Actions may not open pull requests in this repository. Open it here: $url"
+          {
+            echo "### Version Packages pull request not opened"
+            echo
+            echo "The \`$BRANCH\` branch is up to date, but this workflow isn't allowed to open the pull request."
+            echo
+            echo "- **Now:** [open the pull request]($url). Merging it is the release."
+            echo "- **For good:** turn on *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*, or add a \`RELEASE_TOKEN\` secret."
+          } >> "$GITHUB_STEP_SUMMARY"

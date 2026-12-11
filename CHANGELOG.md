@@ -1,5 +1,44 @@
 # sanity-plugin-visual-editor
 
+## 2.1.0
+
+### Minor Changes
+
+- cb8d71e: Preview hub: restart warm. The hub saves its mirror of the dataset to Durable Object storage, so an instance that starts after an eviction or a deploy reads the save back, asks Sanity for every document's `_rev` (one small query) and fetches only what changed, instead of downloading every document again. With 10,000 documents (12 MB), a restart downloads 0.3 MB instead of 12 MB.
+
+  - Only documents are saved, never query results. A page's first read after a restart still comes from Sanity. A saved document is used only after its `_rev` matched Sanity's, and a second check a few seconds after `/listen` connects catches a write that landed in between. Tabs connected before the restart still get a `reset`.
+  - Writes are batched every 2 s (one row per changed document) and sent unconfirmed, so tab updates are never held behind them. If storage fails, the hub carries on from memory. A save is dropped when it changes format, belongs to another dataset or configuration, goes over `PREVIEW_HUB_MIRROR_MAX_BYTES`, or goes unused for 7 days (an alarm).
+  - On by default. `PREVIEW_HUB_PERSIST: "off"` turns it off. Storage writes are billed: see the README.
+  - Hub instances are now named by perspective alone (`drafts`) rather than per deployed version, so a deploy finds the save. Keep `code_update_strategy: immediate` so a deploy restarts the hub on the new code at once. With persistence off, instances are named per version, as before.
+  - Hubs deployed with `new_sqlite_classes`, as the README shows, need no new migration. Key-value-backed classes work too, with documents over 128 KiB left unsaved.
+  - `/stats` adds `persistence` (restored, catch-up counts, restore time, rows read and written) and `startup` (time to first result and to a loaded mirror).
+  - `/listen` mutations that arrive while the mirror loads are applied after the load, newest first, instead of dropped.
+
+  No change to the bar, the Studio tool, the adapters or the wire protocol. No visual changes.
+
+- 7ce7a35: React Router (v7, framework mode) adapter: `sanity-plugin-visual-editor/react-router` (`createReactRouterVisualEditor`) and `/react-router/client` (`<VisualEditor>`, `<PreviewBarFrame>`), with a buildable Cloudflare Workers example in `examples/react-router`. It is held to the same conformance tests as the other adapters, and the bar renders the same.
+
+  It is a thin wrapper over the pieces TanStack Start uses: `createVisualEditorHandler` (`/server`) in React Router's loader shapes (`preview(args)`, and `loadBar(args)`, which throws a 404 outside preview), and `/react`'s `VisualEditorHost` and `PreviewBarFrame` wired to React Router's revalidation and navigation.
+
+  `createVisualEditorHandler` gains `finalize(request, response)`, which marks pages rendered in preview `private, no-store` so shared caches never keep drafts; it now verifies a request's cookies once however many loaders read them, and without a `secret` a short link renders the "couldn't be opened" page instead of failing. `VisualEditorHost` gains `onLiveChange`.
+
+- 2f8730e: TanStack Start support, through two framework-neutral additions that any framework without a preview mode of its own can use (no TanStack-specific entry is needed):
+
+  - `createVisualEditorHandler` (`sanity-plugin-visual-editor/server`): the whole server as one `fetch` for the app's server entry (short links, the bar's endpoints, preview mode on and off, the preview hub's routes and WebSocket upgrades), plus `preview(request)` for loaders (the client and hub to read with) and `loadBar(request)`. Preview mode is the plugin's own signed cookies: the editor session, set by `<previewModePath>/enable` (the Studio's `previewMode.enable`, default `/api/preview-mode/enable`) after `validatePreviewUrl`, and the link session a `/p/<code>` link leaves. Only an editor session can mint short links; bar endpoints keep the same-origin checks.
+  - `sanity-plugin-visual-editor/react`: `VisualEditorHost` (`connectVisualEditor` as a component, for any router) and `PreviewBarFrame` for the bar's page. The frame imports the bar through a private `package.json` `imports` entry (`#visual-editor-bar`) that resolves to a stub under `workerd`, `worker` and `node`, so the bar, Sanity UI and the Studio stay out of server builds even where Workers match `browser`.
+
+  New example: `examples/tanstack-start` on Cloudflare Workers (Worker upload about 1.37 MiB, 325 KiB gzipped). No change to existing APIs or to the bar. No visual changes.
+
+### Patch Changes
+
+- 29671bb: Exiting preview on Next.js now deletes the perspective cookie. The server deleted it with `Max-Age=0`, which Next.js drops when it rewrites a route handler's `Set-Cookie` headers, so an empty session cookie stayed behind (harmless: it reads as Drafts). Cookie deletions now also carry `Expires=Thu, 01 Jan 1970 00:00:00 GMT`. Found by the new browser tests. No visual changes.
+- 7b7607c: Preview hub: the first edit after the hub starts shows as fast as later ones. A query is evaluated from the hub's mirror only once its local result has matched Sanity's; until now that check waited for reads to pause and was put off while an editor typed, so the first keystrokes after a cold start, an eviction or a deploy showed only after the Studio's autosave and the Live Content API refetch (~2.1 s instead of ~30 ms in the benchmark). And when the check finally ran, it could compare the mirror with a Sanity result older than a save the mirror already had, distrust the query, and keep the page on the slow path for minutes.
+
+  Now the check compares Sanity's result with the mirror's saved documents (without unsaved edits), so it runs while an editor types; it runs at once when an edit arrives for a query not checked yet, and the edit shows as soon as the query passes; it gives no verdict while the mirror holds a save Sanity's result may predate, waiting for a newer result instead; and the Studio opening a document starts the hub's mirror load. A local result is still used only after it matched Sanity's. No configuration and no API changes.
+
+- 29671bb: A bar placed at the top (`position: 'top'`) no longer disappears after a menu closes. Opening a menu focuses its selected row before the bar reports the menu open, while the bar's wrapper still clips the frame, so the browser scrolled the wrapper to reveal that row; once the menu closed, the bar sat outside its own strip. The wrapper now never scrolls. Timing-dependent, so not every switch showed it; found by the new browser tests. No change to the bar's look otherwise.
+- b47a7fa: Switching the bar to Published no longer crashes `vite dev` for apps on Cloudflare's Vite plugin (React Router, TanStack Start). With no preview hub to follow, the tab's WebSocket upgrade was refused with `204`; the plugin's dev proxy (miniflare) builds a `Response` with a body from a refused upgrade, which throws for a `204`, and the uncaught error ended the dev server. The upgrade is now refused with `404`. The tab can't see the status either way: it falls back to the long poll, whose `204` still stops it. Found by the browser tests.
+
 ## 2.0.1
 
 ### Patch Changes

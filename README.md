@@ -225,6 +225,7 @@ export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
     "bindings": [{"name": "PREVIEW_HUB", "class_name": "PreviewHub"}],
     "code_update_strategy": {"mode": "immediate"},
   },
+  // SQLite-backed: the hub saves its mirror here between restarts (see "Restarts" below).
   "migrations": [{"tag": "v1", "new_sqlite_classes": ["PreviewHub"]}],
   "version_metadata": {"binding": "CF_VERSION_METADATA"},
   "vars": {
@@ -238,7 +239,7 @@ export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
 
 **Keep the hub private.** It reads drafts with your Sanity token, so it must only be reachable through the site's service binding. In its `wrangler.jsonc` set `"workers_dev": false` and `"preview_urls": false`, and give it no routes. Then add a shared secret as a second lock: `wrangler secret put PREVIEW_HUB_SECRET` on the hub, and the same value on the site as `hubSecret: () => env.PREVIEW_HUB_SECRET`. With the secret set, the hub answers `401` to any request without it.
 
-**Deploys.** By default Cloudflare lets a running Durable Object keep its old code for up to five minutes after a deploy. Set `"durable_objects": {"code_update_strategy": {"mode": "immediate"}}` in the hub's `wrangler.jsonc` so tabs move to the new version at once (they reconnect and refresh). Either way the hub closes each socket after 15 to 20 minutes, and tabs reconnect from where they were.
+**Deploys.** By default Cloudflare lets a running Durable Object keep its old code for up to five minutes (`max_delay`, 300 s) after a deploy. Set `"durable_objects": {"code_update_strategy": {"mode": "immediate"}}` in the hub's `wrangler.jsonc` so the hub restarts on the new code at once (tabs reconnect and refresh). Either way the hub closes each socket after 15 to 20 minutes, and tabs reconnect from where they were.
 
 The hub keeps a local copy of your dataset for instant updates. Large document types that preview pages rarely read can stay out of it, set as Worker vars (comma-separated):
 
@@ -246,12 +247,60 @@ The hub keeps a local copy of your dataset for instant updates. Large document t
 | ----------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant` | Not bulk-loaded; a document is fetched only when a held result references it. `""` loads every type.                                                                                                                                           |
 | `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`         | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all.                                                                                                                                         |
+| `PREVIEW_HUB_PERSIST`               | on                       | Save the local copy to Durable Object storage so the hub restarts warm (below). `"off"` keeps it in memory only.                                                                                                                               |
 | `PREVIEW_HUB_MIRROR_MAX_BYTES`      | `16000000`               | Above this much mirrored JSON the hub stops holding a local copy and refetches from Sanity instead: updates take about a second and unsaved edits show once saved. `/api/preview/hub/stats` then shows `refetchOnly: true`. `"0"` is no limit. |
 
 ```jsonc
 // wrangler.jsonc
 "vars": {"PREVIEW_HUB_ON_DEMAND_TYPES": "formSubmission", "PREVIEW_HUB_LISTEN_EXCLUDED_TYPES": "formSubmission"}
 ```
+
+#### Restarts: the saved copy
+
+Cloudflare stops an idle hub after a minute or two without requests, and restarts it on every deploy. Without a saved copy, each restart downloads every mirrored document from Sanity again before edits can take the fast path. So the hub saves its documents to its Durable Object's storage. A new instance reads them back, asks Sanity for every document's `_rev` (one small query), and fetches only those that changed, were added or were deleted. In our test with 10,000 documents (12 MB), a restart downloads 0.3 MB instead of 12 MB, and the copy is ready in about a quarter of the time.
+
+**What is guaranteed.** Only documents are saved, never query results:
+
+- A page's first read after a restart still comes from Sanity, so it is never stale.
+- A saved document is used only after its `_rev` matched Sanity's. Anything that differs is refetched or dropped first; until then the hub works as on a cold start.
+- A second `_rev` check runs a few seconds after `/listen` connects, to catch a write that landed between the first check and the stream.
+- The Live Content API refetch still has the final word on every result, as before.
+- Tabs connected before the restart get a `reset` and refresh everything, as before.
+
+**Upgrading an existing hub.**
+
+- **SQLite-backed class (`new_sqlite_classes`, as in step 7):** nothing to do, and no new migration.
+- **Key-value-backed class (`new_classes`):** it works as is, with documents over 128 KiB left unsaved (fetched on each restart instead). Cloudflare can't convert an existing class to SQLite, so moving to SQLite means a new class name: a new `new_sqlite_classes` migration and `class_name`, plus a `deleted_classes` entry for the old one. Nothing is lost, since the hub only holds a copy.
+- **Hub instances are now named by perspective alone** (`drafts`, `rABC,drafts`) rather than per deployed version, so a deploy finds the save. Use `code_update_strategy: immediate` (above) so a deploy restarts the hub on the new code at once. With `PREVIEW_HUB_PERSIST` set to `"off"`, instances are named per version, as before.
+
+**Cost.** Storage writes are billed. On a SQLite-backed class (Workers Paid, December 2026):
+
+| What                                   | Rows written                                                  |
+| -------------------------------------- | ------------------------------------------------------------- |
+| First save, or a save that was dropped | One per document, plus two (meta, cleanup alarm)              |
+| Changes, written every 2 s             | One per changed document, however often it changed in between |
+| Each restart                           | One for the cleanup alarm, plus one per changed document      |
+
+Paid plans include 50 million rows written a month, then $1.00 per million. Reads (one row per saved document on each restart) cost $0.001 per million after 25 billion. Storage costs $0.20 per GB-month after 5 GB. On the Free plan the limit is 100,000 rows written a day. Check these against [Cloudflare's pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) for your plan. A key-value-backed class is billed per 4 KB written instead.
+
+A save is deleted when:
+
+- the copy goes over `PREVIEW_HUB_MIRROR_MAX_BYTES` (refetch-only);
+- the dataset, project, API version or type lists change;
+- the saved format changes in a later release;
+- no instance has started from it for 7 days (a Durable Object alarm).
+
+For a small dataset there is little to gain: a restart where something changed costs one extra round trip (the `_rev` list, then the changes) compared with downloading everything. Set `"PREVIEW_HUB_PERSIST": "off"` if you'd rather not store anything.
+
+`/api/preview/hub/stats` shows the restart under `persistence`:
+
+- `restored`: whether this instance started from a save;
+- `lastSync`: what the catch-up found (`stored`, `changed`, `removed`, `fetched`, `ms`);
+- `restoreMs`: time to read the save;
+- `rowsRead` and `rowsWritten`: storage use by this instance;
+- `status`: `failed` means storage errors, and the hub carries on from memory.
+
+`startup` shows `firstResultMs` and `mirrorReadyMs` since the instance started.
 
 ## Quick Start (Next.js App Router × Sanity × Cloudflare)
 

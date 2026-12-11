@@ -3,6 +3,7 @@ declare module 'cloudflare:workers' {
     protected readonly ctx: {
       readonly id: {readonly name?: string; toString(): string}
       waitUntil(promise: Promise<unknown>): void
+      readonly storage: import('./store').HubStorage
     }
     protected readonly env: Env
     constructor(ctx: unknown, env: Env)

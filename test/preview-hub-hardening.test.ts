@@ -447,7 +447,16 @@ describe('hub Worker authentication', () => {
   test('without PREVIEW_HUB_SECRET, requests pass as before', async () => {
     const {call, names} = worker()
     expect((await call()).status).toBe(200)
-    expect(names).toEqual(['drafts|v1'])
+    expect(names).toEqual(['drafts'])
+  })
+
+  test('one instance per perspective; per deployed version with persistence off', async () => {
+    const off = worker({PREVIEW_HUB_PERSIST: 'off'})
+    await off.call({'x-preview-perspective': 'rA,drafts'})
+    expect(off.names).toEqual(['rA,drafts|v1'])
+    const on = worker({PREVIEW_HUB_PERSIST: 'on'})
+    await on.call({'x-preview-perspective': 'rA,drafts'})
+    expect(on.names).toEqual(['rA,drafts'])
   })
 
   test('with it, a request needs the matching header', async () => {
@@ -461,7 +470,7 @@ describe('hub Worker authentication', () => {
       'x-preview-perspective': 'rA,drafts',
     })
     expect(ok.status).toBe(200)
-    expect(names).toEqual(['rA,drafts|v1'])
+    expect(names).toEqual(['rA,drafts'])
   })
 
   test('sameSecret', async () => {

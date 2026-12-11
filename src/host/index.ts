@@ -136,10 +136,21 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   const root = document.documentElement
   root.style.setProperty(`padding-${position}`, `${PREVIEW_BAR_HEIGHT}px`)
 
-  /** Clipping for the current overlay state. */
+  /**
+   * Clipping for the current overlay state. The wrapper only clips; it must never scroll. A focus
+   * inside the frame below the bar (Sanity UI focuses a menu's selected item before the bar reports
+   * the menu open) scrolled it, and once the menu closed a top bar was scrolled out of its own strip.
+   * The offset outlives `overflow: visible`, so it is reset whenever the wrapper clips again.
+   */
   function layout() {
     wrapper.style.overflow = overlayOpen ? 'visible' : 'hidden'
+    if (!overlayOpen) unscroll()
   }
+
+  function unscroll() {
+    if (wrapper.scrollTop || wrapper.scrollLeft) wrapper.scrollTo(0, 0)
+  }
+  wrapper.addEventListener('scroll', unscroll)
 
   function post(message: PreviewBarMessage) {
     iframe.contentWindow?.postMessage(message, window.location.origin)

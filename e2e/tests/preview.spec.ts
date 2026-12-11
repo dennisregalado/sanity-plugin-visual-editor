@@ -127,6 +127,26 @@ test.describe('an editor from the Studio', () => {
   })
 })
 
+test.describe('the bar', () => {
+  test('stays in its strip: the box that clips its frame never scrolls', async ({page, target}) => {
+    await enterPreview(page, target)
+    const strip = page.locator('[data-sanity-preview-bar]')
+    const scrolled = () => strip.evaluate((element) => element.scrollTop)
+
+    // What a focus inside the frame, below the bar, did while the strip clipped it: a top bar was
+    // then scrolled out of its own strip once the menu closed.
+    await strip.evaluate((element) => element.scrollTo(0, 130))
+    await expect.poll(scrolled).toBe(0)
+
+    // A menu round trip (opening the perspective menu focuses its selected row).
+    await barNav(page).getByRole('button', {name: 'Perspective: Drafts'}).click()
+    await layer(page, 'Published').click()
+    await expect(barNav(page).getByRole('button', {name: 'Perspective: Published'})).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(await scrolled()).toBe(0)
+  })
+})
+
 test.describe('short preview links', () => {
   test('an editor shares a link; its recipient previews the same page and perspective', async ({
     page,

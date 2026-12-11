@@ -1,0 +1,20 @@
+{
+  "name": "e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser tests run against every example app.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "mock": "node mock-sanity/server.ts",
+    "test": "playwright test",
+    "test:update": "playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "5.3.1",
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.10.0",
+    "groq-js": "2.0.4",
+    "typescript": "~6.0.3"
+  }
+}

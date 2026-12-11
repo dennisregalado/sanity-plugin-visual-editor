@@ -1,4 +1,5 @@
 import {
+  SANITY_API_HOST,
   SANITY_API_READ_TOKEN,
   SANITY_DATASET,
   SANITY_PROJECT_ID,
@@ -14,6 +15,8 @@ export const serverClient = createClient({
   apiVersion: '2025-02-19',
   useCdn: true,
   token: SANITY_API_READ_TOKEN,
+  // Only the browser tests (`e2e/`) set this, to reach their local mock of the Sanity API.
+  ...(SANITY_API_HOST ? {apiHost: SANITY_API_HOST, useProjectHostname: false} : {}),
 })
 
 /**

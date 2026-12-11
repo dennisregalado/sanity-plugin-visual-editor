@@ -1,3 +1,5 @@
+import {visualEditor} from '$lib/server/visual-editor'
+
 import type {PageServerLoad} from './$types'
 
 export type Homepage = {
@@ -9,8 +11,12 @@ export type Homepage = {
 
 const QUERY = `*[_type == "homepage"][0]{_id, _type, heading, sections[]{_key, title}}`
 
-export const load: PageServerLoad = async ({locals}) => {
-  // `locals.sanity.client` reads drafts, in the bar's perspective, while preview is on.
-  const pageDoc = await locals.sanity.client.fetch<Homepage | null>(QUERY)
+export const load: PageServerLoad = async (event) => {
+  // In preview: drafts in the bar's perspective, through the hub (unsaved Studio edits included).
+  // `locals.sanity.client` reads them from Sanity when there is no hub.
+  const hub = visualEditor.hub(event)
+  const pageDoc = hub
+    ? await hub.query<Homepage | null>(QUERY)
+    : await event.locals.sanity.client.fetch<Homepage | null>(QUERY)
   return {pageDoc}
 }

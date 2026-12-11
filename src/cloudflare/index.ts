@@ -19,7 +19,9 @@ import {parseRetryAfter, sameSecret, utf8Length} from './util'
  *   their sync tags, so editors on the same page share one Sanity fetch.
  * - Fast path: a local mirror of the documents (`mirror.ts`) follows `/listen` with
  *   `includeResult`, ~50 ms after each write, and re-evaluates held queries with `groq-js`.
- *   A query uses this path only after its local result matched Sanity's exactly.
+ *   A query uses this path only after its local result matched Sanity's exactly: checked against
+ *   the saved documents (so while an editor types too), at once when an edit arrives for it, and
+ *   never while the mirror holds a save Sanity's result may predate.
  *   Refetching instead would not help: Sanity's query API returns a change only ~1 s after the
  *   write, whatever the request (tested 2026-11-23).
  * - Authority: one Live Content API stream (`includeDrafts`) reports changed sync tags ~1 s after
@@ -65,6 +67,11 @@ interface Entry {
   mismatches: number
   retryAt: number
   usedAt: number
+  /**
+   * When the request for the last result from Sanity started (`0`: none yet). A verification
+   * compares that result with the mirror only once the mirror holds nothing saved after it.
+   */
+  fetchedAt: number
 }
 
 interface QueryResponse {
@@ -253,6 +260,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #recentEvents: {at: number; tags: string[]}[] = []
   /** When each base ID last changed in the mirror: a `/listen` mutation or an unsaved edit. */
   #changedAt = new Map<string, number>()
+  /**
+   * When each base ID last had a saved change reach the mirror (a `/listen` mutation, held or
+   * applied, or a revalidation). Unlike {@link #changedAt}, unsaved edits leave it alone.
+   */
+  #savedAt = new Map<string, number>()
+  /** Verifications put off until a newer result arrives from Sanity (see {@link #verify}). */
+  #verifyOnFetch = new Set<string>()
   /** Durable Object storage for the mirror's documents (`PREVIEW_HUB_PERSIST`). */
   #persist: HubStore = new HubStore(this.ctx.storage, {
     enabled: persistEnabled(this.env.PREVIEW_HUB_PERSIST),
@@ -350,10 +364,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
 
   /** Run a GROQ query in this hub's perspective, from memory when the hub already holds it. */
   async query<T = unknown>(query: string, params: QueryParams = {}, label?: string): Promise<T> {
-    this.#touch()
-    this.#ensureUpstream()
     // Start loading the mirror on the first read, overlapping the network wait with the page.
-    if (this.#mirror.state === 'idle') void this.#mirrorReady().catch(() => {})
+    this.#warmUp()
     // Reads push verification back until the page load is over.
     if (this.#verifyPending.size) this.#scheduleVerify()
 
@@ -380,6 +392,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     const result = await pending
     this.#startup.firstResultMs ??= this.#sinceStart()
     return result as T
+  }
+
+  /** Start the upstream streams and the mirror's load, if they are not running yet. */
+  #warmUp() {
+    this.#touch()
+    this.#ensureUpstream()
+    if (this.#mirror.state === 'idle') void this.#mirrorReady().catch(() => {})
   }
 
   #sinceStart(): number {
@@ -528,6 +547,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     // The storefront sets this only after checking the editor's live-edit session; this Worker
     // has no public URL, so a browser cannot send it.
     const edits = request.headers.get(LIVE_EDIT_HEADER) === '1'
+    // The Studio opened a document: start the upstream streams and the mirror's load now, so the
+    // first keystroke does not wait for them.
+    if (edits && this.#perspective === 'drafts') this.#warmUp()
     if (!edits) this.#sockets.add(server)
     // Close it after a while so the tab reconnects (see SOCKET_MAX_AGE_MS). The Studio's edit
     // socket too: its next edit goes as a POST while it reopens.
@@ -628,7 +650,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   }
 
   async #load(key: string, query: string, params: QueryParams): Promise<unknown> {
-    const startedAt = Date.now()
+    let startedAt = Date.now()
     let response = await this.#fetchSanityRetrying(query, params)
 
     // A Live event that arrived while this fetch was in flight may postdate its result.
@@ -636,21 +658,28 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       (event) =>
         event.at >= startedAt && event.tags.some((tag) => response.syncTags?.includes(tag)),
     )
-    if (missed) response = await this.#fetchSanityRetrying(query, params)
+    if (missed) {
+      startedAt = Date.now()
+      response = await this.#fetchSanityRetrying(query, params)
+    }
 
-    await this.#store(key, query, params, response.result, response.syncTags)
+    await this.#store(key, query, params, response.result, response.syncTags, startedAt)
     this.#verifyPending.add(key)
     this.#scheduleVerify()
     return response.result
   }
 
-  /** Store a result. Returns whether its hash changed. `tags` defaults to the previous ones. */
+  /**
+   * Store a result. Returns whether its hash changed. `tags` defaults to the previous ones;
+   * `fetchedAt` is when the request started, for a result from Sanity.
+   */
   async #store(
     key: string,
     query: string,
     params: QueryParams,
     result: unknown,
     syncTags?: string[],
+    fetchedAt?: number,
   ): Promise<boolean> {
     const previous = this.#entries.get(key)
     if (previous) this.#unindex(key, previous.tags)
@@ -666,6 +695,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       mismatches: previous?.mismatches ?? 0,
       retryAt: previous?.retryAt ?? 0,
       usedAt: Date.now(),
+      fetchedAt: fetchedAt ?? previous?.fetchedAt ?? 0,
     }
     this.#entries.set(key, entry)
     for (const tag of entry.tags) {
@@ -680,6 +710,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       this.#verifyPending.add(key)
       this.#scheduleVerify()
     }
+    // The newer result a put-off verification was waiting for.
+    if (fetchedAt !== undefined && this.#verifyOnFetch.delete(key)) this.#verifyNow([key])
     return changed
   }
 
@@ -762,6 +794,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         this.#lastMutationAt = Date.now()
         for (const base of bases) {
           this.#changedAt.set(base, this.#lastMutationAt)
+          this.#savedAt.set(base, this.#lastMutationAt)
           this.#editedDocs.add(base)
         }
         this.#scheduleLocal()
@@ -769,37 +802,73 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     })
   }
 
-  /** Evaluate a query locally; `null` when the mirror cannot answer it. */
-  async #evaluateLocal(entry: Entry): Promise<unknown | null> {
+  /**
+   * Evaluate a query locally; `null` when the mirror cannot answer it. With `saved`, without the
+   * unsaved Studio edits (the documents as Sanity has them).
+   */
+  async #evaluateLocal(entry: Entry, options: {saved?: boolean} = {}): Promise<unknown | null> {
     await this.#mirror.ready()
     await this.#mirror.ensure(entry.docs)
     // Products a page references only through a `*[_type == 'product' && _id in …]` scan.
     await this.#mirror.ensure(this.#mirror.referencesOf(entry.docs))
-    let result = await this.#mirror.evaluate(entry.query, entry.params, this.#perspective)
+    const run = () => this.#mirror.evaluate(entry.query, entry.params, this.#perspective, options)
+    let result = await run()
     // The result may now name documents (products) the mirror does not hold yet.
     const ids = documentIds(result, entry.params)
     if (!this.#mirror.covers(ids)) {
       await this.#mirror.ensure(ids)
-      result = await this.#mirror.evaluate(entry.query, entry.params, this.#perspective)
+      result = await run()
     }
     return result
   }
 
-  /** Trust a query's local evaluation only if it reproduces Sanity's result exactly. */
+  /**
+   * Whether the mirror's saved documents can be compared with the entry's result from Sanity: no
+   * saved change to the documents it names reached the mirror after that result was asked for,
+   * or less than {@link SETTLE_MS} before (Sanity's query API shows a write about a second after
+   * `/listen` does). Otherwise a difference could only mean the mirror is ahead.
+   */
+  #comparable(entry: Entry): boolean {
+    const since = entry.fetchedAt - SETTLE_MS
+    return entry.docs.every((id) => (this.#savedAt.get(id) ?? 0) <= since)
+  }
+
+  /**
+   * Put a verification off until Sanity answers with a result as new as the mirror: the Live
+   * event that follows a save normally refetches it within a second or two; if not, it is
+   * refetched once the documents have settled.
+   */
+  #verifyAfterFetch(key: string, entry: Entry) {
+    if (this.#verifyOnFetch.has(key)) return
+    this.#verifyOnFetch.add(key)
+    const settled = Math.max(0, ...entry.docs.map((id) => this.#savedAt.get(id) ?? 0)) + SETTLE_MS
+    setTimeout(
+      () => {
+        if (!this.#verifyOnFetch.has(key) || !this.#entries.has(key)) return
+        this.#queue('sweep', () => this.#refetch([key], 0))
+      },
+      Math.max(0, settled - Date.now()) + FLUSH_DELAY_MS,
+    )
+  }
+
+  /**
+   * Trust a query's local evaluation only if it reproduces Sanity's result exactly. The mirror is
+   * evaluated without unsaved Studio edits (Sanity's result has none), so a query can be verified
+   * while an editor types; once trusted, its result with the edits is published at once.
+   */
   async #verify(key: string) {
-    // Sanity's result lacks unsaved edits, so verifying an overlaid query would always fail.
-    const overlaid = this.#entries.get(key)
-    if (overlaid && this.#mirror.overlaid(overlaid.docs)) {
-      this.#verifyPending.add(key)
-      this.#scheduleVerify()
-      return
-    }
     // Experiment switch: `LOCAL_EVAL = "off"` keeps every query on the Live API refetch path.
     if ((this.env as {LOCAL_EVAL?: string}).LOCAL_EVAL === 'off') return
     const entry = this.#entries.get(key)
     if (!entry || entry.local === 'ok' || this.#refetchOnly) return
     try {
-      const local = await this.#evaluateLocal(entry)
+      await this.#mirror.ready()
+      // The mirror holds a save Sanity's result may predate: no verdict until a newer result.
+      if (!this.#comparable(entry)) {
+        this.#verifyAfterFetch(key, entry)
+        return
+      }
+      const local = await this.#evaluateLocal(entry, {saved: true})
       const matches = (await hashJson(local)) === entry.hash
       // A refetch stored a newer result while this one evaluated: judge that one instead.
       if (this.#entries.get(key) !== entry) {
@@ -807,10 +876,19 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         this.#scheduleVerify()
         return
       }
+      // A save reached the mirror while this one evaluated: Sanity's result may predate it.
+      if (!this.#comparable(entry)) {
+        this.#verifyAfterFetch(key, entry)
+        return
+      }
       if (matches) {
         entry.local = 'ok'
         entry.mismatches = 0
         entry.retryAt = 0
+        // An editor is typing in a document it reads: show the edit now, not after a save.
+        if (this.#mirror.overlaid(entry.docs) && (await this.#reevaluate(key, entry))) {
+          await this.#publish([key], 'local')
+        }
       } else {
         markOff(entry)
         this.#lastVerifyNote = `${key} ${firstDifference(entry.result, local)}`.slice(0, 300)
@@ -1157,7 +1235,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
             result?: {_id: string; _type?: string}
             timestamp?: string
           }
-          // While the mirror loads, the mutation is held and applied after the load.
+          // A save, applied now or (while the mirror loads) held and applied after the load.
+          this.#savedAt.set(baseId(documentId), Date.now())
           if (this.#mirror.apply(documentId, result, transition, timestamp)) {
             this.#lastMutationAt = Date.now()
             this.#changedAt.set(baseId(documentId), this.#lastMutationAt)
@@ -1216,9 +1295,20 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     if (!(await this.#mirrorReady())) return false
     if (!this.#mirror.overlay(doc, seq)) return false
     this.#lastMutationAt = Date.now()
-    this.#changedAt.set(baseId(doc._id), this.#lastMutationAt)
-    this.#editedDocs.add(baseId(doc._id))
+    const base = baseId(doc._id)
+    this.#changedAt.set(base, this.#lastMutationAt)
+    this.#editedDocs.add(base)
     this.#flushLocalNow()
+    // Queries of this document not trusted yet: verify them now rather than after reads pause
+    // (an editor is waiting), so the edit shows locally instead of after the next save.
+    const untrusted: string[] = []
+    for (const [key, entry] of this.#entries) {
+      if (!entry.docs.includes(base)) continue
+      if (entry.local === 'unknown' || (entry.local === 'off' && Date.now() >= entry.retryAt)) {
+        untrusted.push(key)
+      }
+    }
+    if (untrusted.length) this.#verifyNow(untrusted)
     this.#overlayTimer ??= setInterval(() => {
       for (const base of this.#mirror.expireOverlays(OVERLAY_TTL_MS)) this.#editedDocs.add(base)
       if (this.#editedDocs.size) this.#scheduleLocal()
@@ -1234,6 +1324,17 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
 
   #verifyPending = new Set<string>()
   #verifyTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Verify these queries on the verify chain's next turn, without waiting for reads to pause. */
+  #verifyNow(keys: string[]) {
+    for (const key of keys) this.#verifyPending.delete(key)
+    this.#queue('verify', async () => {
+      for (const key of keys) {
+        await yieldToEventLoop()
+        await this.#verify(key)
+      }
+    })
+  }
 
   /** Verify pending queries once reads have paused for VERIFY_DELAY_MS, yielding between them. */
   #scheduleVerify() {
@@ -1354,6 +1455,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
           entry.params,
           response.result,
           response.syncTags,
+          startedAt,
         )
         if (didChange) changed.push(key)
       } catch (error) {
@@ -1479,6 +1581,9 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     for (const [id, at] of this.#changedAt) {
       if (now - at > CHANGED_AT_TTL_MS) this.#changedAt.delete(id)
     }
+    for (const [id, at] of this.#savedAt) {
+      if (now - at > CHANGED_AT_TTL_MS) this.#savedAt.delete(id)
+    }
     this.#trimLabels()
     if (this.#polling > 0 || this.#sockets.size > 0 || now - this.#lastActive < IDLE_MS) {
       return
@@ -1493,6 +1598,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#byTag.clear()
     this.#labels.clear()
     this.#changedAt.clear()
+    this.#savedAt.clear()
+    this.#verifyOnFetch.clear()
     this.#mirror.clear()
   }
 }

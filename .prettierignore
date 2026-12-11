@@ -17,3 +17,5 @@ e2e/package-lock.json
 e2e/playwright-report
 e2e/test-results
 e2e/baseline-results
+e2e/bench/.state
+e2e/bench/results

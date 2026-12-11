@@ -14,7 +14,7 @@ import {useEffect, useRef, useState} from 'react'
 import type {PreviewBarData} from '../core/data'
 import type {PreviewBarClientOptions} from '../bar/shell'
 import type {PreviewBarPosition} from '../core/protocol'
-import type {PreviewBarHost} from '../host'
+import type {PreviewBarHost, PreviewChange} from '../host'
 
 export type VisualEditorHostProps = {
   /** Preview mode is on (from the server: `visualEditor.preview(request)`'s `previewEnabled`). */
@@ -31,6 +31,8 @@ export type VisualEditorHostProps = {
   position?: PreviewBarPosition
   /** Follow the realtime preview hub and `refresh` when a change arrives. Default `true`. */
   live?: boolean
+  /** Called with each live change in place of `refresh`. */
+  onLiveChange?: (change: PreviewChange) => void
 }
 
 /**
@@ -46,11 +48,12 @@ export function VisualEditorHost({
   basePath,
   position,
   live,
+  onLiveChange,
 }: VisualEditorHostProps) {
   const [host, setHost] = useState<PreviewBarHost | null>(null)
   // The host outlives renders; it always calls the current callbacks.
-  const callbacks = useRef({refresh, navigate})
-  callbacks.current = {refresh, navigate}
+  const callbacks = useRef({refresh, navigate, onLiveChange})
+  callbacks.current = {refresh, navigate, onLiveChange}
 
   useEffect(() => {
     if (!enabled) return
@@ -65,6 +68,11 @@ export function VisualEditorHost({
         live,
         refresh: () => callbacks.current.refresh(),
         navigate: (href) => callbacks.current.navigate(href),
+        onLiveChange: (change) => {
+          const handler = callbacks.current.onLiveChange
+          if (handler) handler(change)
+          else void callbacks.current.refresh()
+        },
       })
       setHost(mounted)
     })

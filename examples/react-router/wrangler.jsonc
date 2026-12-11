@@ -1,0 +1,23 @@
+// The site Worker: React Router's server build behind `workers/app.ts`, which answers the Visual
+// Editor's routes (WebSocket upgrades included) ahead of React Router. `react-router build` writes
+// the deployable config next to the build output; `wrangler deploy` picks it up.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-react-router",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [
+    // Short `/p/<code>` preview links. Replace the id with your namespace's
+    // (`wrangler kv namespace create PREVIEW_LINKS`).
+    {"binding": "PREVIEW_LINKS", "id": "00000000000000000000000000000000"},
+  ],
+  // The realtime preview hub Worker (`../sveltekit/workers/preview-hub`). Deploy it first.
+  "services": [{"binding": "PREVIEW_HUB", "service": "example-preview-hub"}],
+  // Non-secret config. Set the secrets with `wrangler secret put` (and in `.dev.vars` for dev):
+  // SANITY_API_READ_TOKEN, VISUAL_EDITOR_SECRET, and PREVIEW_HUB_SECRET (the hub's own value).
+  "vars": {
+    "SANITY_PROJECT_ID": "your-project-id",
+    "SANITY_DATASET": "production",
+  },
+}

@@ -8,5 +8,7 @@ examples/*/.open-next
 examples/*/.wrangler
 examples/*/next-env.d.ts
 examples/*/workers/*/dist
+examples/*/build
+examples/*/.react-router
 examples/*/dist
 examples/*/src/routeTree.gen.ts

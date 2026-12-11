@@ -7,6 +7,9 @@ import {visualEditor} from './lib/visual-editor.server'
 
 export default createServerEntry({
   async fetch(request, opts) {
-    return (await visualEditor.fetch(request)) ?? handler.fetch(request, opts)
+    const handled = await visualEditor.fetch(request)
+    if (handled) return handled
+    // Pages rendered in preview carry drafts: `finalize` marks them `private, no-store`.
+    return visualEditor.finalize(request, await handler.fetch(request, opts))
   },
 })

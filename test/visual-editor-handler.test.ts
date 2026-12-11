@@ -248,3 +248,45 @@ describe('settings reach the bar and the routes', () => {
     expect(preview.hub).not.toBeNull()
   })
 })
+
+describe('finalize, links without a secret, one verification per request', () => {
+  test('finalize marks preview pages private, and leaves public pages alone', async () => {
+    const editor = setup()
+    const page = () =>
+      new Response('<html>', {headers: {'cache-control': 'public, max-age=60', 'x-page': '1'}})
+    const visitor = await editor.finalize(request('/'), page())
+    expect(visitor.headers.get('cache-control')).toBe('public, max-age=60')
+    const previewed = await editor.finalize(request('/', {cookie: await editorCookie()}), page())
+    expect(previewed.headers.get('cache-control')).toBe('private, no-store')
+    expect(previewed.headers.get('x-robots-tag')).toBe('noindex')
+    expect(previewed.headers.get('x-page')).toBe('1')
+    expect(await previewed.text()).toBe('<html>')
+    // A Studio thumbnail shows the public page, so it stays public too.
+    const thumbnail = await editor.finalize(
+      request('/?studio-preview', {cookie: await editorCookie()}),
+      page(),
+    )
+    expect(thumbnail.headers.get('cache-control')).toBe('public, max-age=60')
+  })
+
+  test('without a secret a link renders the unavailable page, and the warning shows once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const editor = setup({secret: () => undefined})
+    const link = (await editor.fetch(request('/p/abcdefghjkmn')))!
+    expect(link.status).toBe(503)
+    expect(await link.text()).toContain('couldn’t be opened')
+    await editor.preview(request('/'))
+    await editor.preview(request('/'))
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
+  })
+
+  test('a request’s cookies are verified once, however many loaders read them', async () => {
+    const editor = setup()
+    const verify = vi.spyOn(crypto.subtle, 'verify')
+    const req = request('/', {cookie: await editorCookie()})
+    await Promise.all([editor.preview(req), editor.preview(req), editor.loadBar(req)])
+    expect(verify).toHaveBeenCalledOnce()
+    verify.mockRestore()
+  })
+})

@@ -116,11 +116,31 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
   const key = () => (typeof secret === 'function' ? secret() : secret) ?? ''
   const modePath = (previewModePath ?? PREVIEW_MODE_PATH).replace(/\/+$/, '')
   const hubClient = createPreviewHubClient(hub ?? (() => undefined), {secret: hubSecret})
+  const linkPrefix = `${bar.options.linkRoute.replace(/\/+$/, '')}/`
+
+  let warnedNoSecret = false
+  // A request's loaders each read its preview state: its cookies are verified once.
+  const verified = new WeakMap<Request, Promise<{editor: boolean; linkSession: boolean}>>()
 
   /** The request's sessions. A valid editor session wins over a link session on the same browser. */
-  async function sessions(request: Request) {
+  function sessions(request: Request) {
+    let found = verified.get(request)
+    if (!found) {
+      found = verifySessions(request)
+      verified.set(request, found)
+    }
+    return found
+  }
+
+  async function verifySessions(request: Request) {
     const signing = key()
-    if (!signing) return {editor: false, linkSession: false}
+    if (!signing) {
+      if (!warnedNoSecret) {
+        warnedNoSecret = true
+        console.warn('sanity-visual-editor: no `secret`, so preview can’t turn on')
+      }
+      return {editor: false, linkSession: false}
+    }
     const editor =
       (await verifyEditorSession(signing, readCookie(request, EDITOR_SESSION_COOKIE))) !== null
     const linkSession =
@@ -210,9 +230,14 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
    * call it ahead of a framework that can't return a `101`).
    */
   async function handleRequest(request: Request): Promise<Response | null> {
+    // Without a secret a link can't start a session: its page says it couldn't be opened.
+    if (!key() && barOptions.links && new URL(request.url).pathname.startsWith(linkPrefix)) {
+      return linkError(request, 503)
+    }
     const opened = await bar.handleLink(request, adapter)
-    if (opened)
+    if (opened) {
       return opened.status === 307 ? opened : linkError(request, opened.status === 503 ? 503 : 404)
+    }
 
     const answered = await bar.handle(request, adapter)
     if (answered) return answered
@@ -253,6 +278,18 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
       if (!data) return null
       const {icon: _icon, ...brand} = data.brand
       return {...data, brand}
+    },
+    /**
+     * Marks a page rendered in preview `private, no-store`, so no shared cache keeps (or serves)
+     * draft content; a page outside preview passes through untouched. Pass the app's responses
+     * through it: `visualEditor.finalize(request, await app.fetch(request))`.
+     */
+    async finalize(request: Request, response: Response): Promise<Response> {
+      if (!(await context(request)).previewEnabled) return response
+      const finalized = new Response(response.body, response)
+      for (const [name, value] of Object.entries(PRIVATE_HEADERS))
+        finalized.headers.set(name, value)
+      return finalized
     },
     /** For the app's loaders: whether preview is on, and the client and hub to read with. */
     async preview(request: Request): Promise<VisualEditorPreview> {

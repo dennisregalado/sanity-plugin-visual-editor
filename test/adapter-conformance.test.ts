@@ -9,6 +9,7 @@ import {RELEASES_QUERY} from '../src/core/perspective'
 import {memoryStore} from '../src/core/preview-links'
 import type {PreviewClient} from '../src/server'
 import {signEditorSession} from '../src/server/link-session'
+import {createReactRouterVisualEditor} from '../src/react-router'
 import {createSvelteKitVisualEditor} from '../src/sveltekit'
 import {createVisualEditorHandler} from '../src/server/visual-editor-handler'
 
@@ -86,6 +87,17 @@ const handler: Driver = async (path, init, session) => {
   return response ?? new Response('page', {status: 299})
 }
 
+// React Router: the same handler behind its thin adapter, called from the Worker entry.
+const reactRouter: Driver = async (path, init, session) => {
+  const editor = createReactRouterVisualEditor({...config, client})
+  const headers = new Headers(init.headers)
+  if (session === 'editor') {
+    headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
+  }
+  const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
+  return response ?? new Response('page', {status: 299})
+}
+
 const post = (body: unknown, origin = ORIGIN): RequestInit => ({
   method: 'POST',
   headers: {origin},
@@ -96,6 +108,7 @@ describe.each([
   ['SvelteKit', sveltekit],
   ['Next.js', nextjs],
   ['TanStack Start (neutral handler)', handler],
+  ['React Router', reactRouter],
 ])('%s adapter', (_name, request) => {
   beforeEach(() => {
     next.draft = true

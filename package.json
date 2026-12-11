@@ -1,7 +1,7 @@
 {
   "name": "sanity-plugin-visual-editor",
   "version": "2.0.1",
-  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit, Next.js and TanStack Start.",
+  "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit, Next.js, React Router and TanStack Start.",
   "keywords": [
     "sanity",
     "preview",
@@ -10,6 +10,7 @@
     "content-releases",
     "sveltekit",
     "nextjs",
+    "react-router",
     "tanstack-start"
   ],
   "homepage": "https://github.com/dennisregalado/sanity-plugin-visual-editor#readme",
@@ -56,6 +57,14 @@
     "./react": {
       "source": "./src/react/index.tsx",
       "default": "./dist/react.js"
+    },
+    "./react-router": {
+      "source": "./src/react-router/index.ts",
+      "default": "./dist/react-router.js"
+    },
+    "./react-router/client": {
+      "source": "./src/react-router/client.tsx",
+      "default": "./dist/react-router-client.js"
     },
     "./studio": {
       "source": "./src/studio/index.ts",
@@ -113,11 +122,13 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "history": "^5.3.0",
+    "jsdom": "^29.1.1",
     "next": "^16.4.6",
     "prettier": "^3.10.0",
     "prettier-plugin-packagejson": "^3.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-router": "^7.18.7",
     "sanity": "^7.0.0",
     "styled-components": "^6.7.0",
     "typescript": "~6.0.3",
@@ -131,6 +142,7 @@
     "next": "^15 || ^16",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-router": "^7",
     "sanity": "^7.0.0",
     "styled-components": "^6.7.0"
   },
@@ -145,6 +157,9 @@
       "optional": true
     },
     "next": {
+      "optional": true
+    },
+    "react-router": {
       "optional": true
     },
     "sanity": {
@@ -167,6 +182,8 @@
       "./next": "./dist/next.js",
       "./next/client": "./dist/next-client.js",
       "./react": "./dist/react.js",
+      "./react-router": "./dist/react-router.js",
+      "./react-router/client": "./dist/react-router-client.js",
       "./studio": "./dist/studio.js",
       "./cloudflare": "./dist/cloudflare.js",
       "./package.json": "./package.json"

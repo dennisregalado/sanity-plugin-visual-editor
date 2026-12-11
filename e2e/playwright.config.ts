@@ -55,7 +55,9 @@ export default defineConfig({
       command: target.command,
       cwd: `${examples}${target.dir}`,
       url: `http://localhost:${target.port}/`,
-      env: target.env,
+      // Config lookups (browserslist, through React Router's Babel transform) stop at the example,
+      // as in a standalone app, instead of reaching this repository's own `package.json`.
+      env: {...target.env, BROWSERSLIST_ROOT_PATH: `${examples}${target.dir}`},
       // Never a server started by hand: it could be talking to a real Sanity project.
       reuseExistingServer: false,
       timeout: 180_000,

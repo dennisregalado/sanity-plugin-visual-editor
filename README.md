@@ -722,27 +722,27 @@ After setup or upgrades, follow [TESTING.md](./TESTING.md) (designed for both hu
 
 ### Browser tests (this repository)
 
-`e2e/` runs one Playwright suite against every example app (`examples/sveltekit`, `examples/next`): entering preview from the Studio's preview URL, switching perspective, minting and opening `/p/<code>` links (and a link's recipient getting `403` on sharing), exiting preview, what published visitors get, and screenshots of the bar. The examples' dev servers talk to a local mock of the Sanity API (`e2e/mock-sanity/`, fixed documents in `e2e/fixtures/`), so the suite needs no project, token or network. CI runs it per example (the `e2e` job).
+`e2e/` runs one Playwright suite against every example app (`examples/sveltekit`, `examples/next`, `examples/react-router`, `examples/tanstack-start`): entering preview from the Studio's preview URL, switching perspective, minting and opening `/p/<code>` links (and a link's recipient getting `403` on sharing), exiting preview, what published visitors get, and screenshots of the bar. The examples' dev servers talk to a local mock of the Sanity API (`e2e/mock-sanity/`, fixed documents in `e2e/fixtures/`), so the suite needs no project, token or network. CI runs it per example (the `e2e` job).
 
 ```bash
 # at the repository root: build the library, then install an example and the suite
 npm ci && npm run build
-(cd examples/sveltekit && npm ci)    # and/or examples/next
+(cd examples/sveltekit && npm ci)    # and/or any other example
 cd e2e && npm ci && npx playwright install chromium
 
 npm test                             # every example; it starts the dev servers and the mock
 E2E_TARGETS=next npm test            # one example
 ```
 
-Move an example's `.dev.vars` aside first: Wrangler prefers it to the suite's settings. Ports 4310–4312 must be free.
+Move an example's `.dev.vars` aside first: Wrangler prefers it to the suite's settings. Ports 4310–4314 must be free.
 
-Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective switcher and action buttons share one baseline across every example (they must render the same pixels on every framework); the whole strip and the open menus have one per example.
+Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective switcher and action buttons share one baseline across every example (they must render the same pixels on every framework). The whole strip and the window with a menu open have one baseline per placement (`-top`, `-bottom`), shared by the examples that place the bar alike: they must configure it alike too (search on for every top bar today).
 
 The committed baselines are the ones CI renders (Chromium on `ubuntu-latest`): text antialiasing differs between machines, even between Linux ones, so baselines rendered elsewhere fail in CI by a few pixels. When a screenshot fails, the job uploads `e2e-baselines-<example>`, every screenshot as that runner rendered it. For a deliberate visual change, push it, download those artifacts, check the images, and copy them into `e2e/tests/__screenshots__/` (a shared baseline must come out the same in every example's artifact). Locally, `npm run test:update` rewrites the baselines from your machine's rendering, which is useful for reviewing a change but not for committing.
 
 ### First-edit benchmark
 
-`e2e/bench/first-edit.ts` measures how long an unsaved Studio edit takes to show on the preview page: the first keystrokes after the hub starts (`cold`), after it restarts while a page is open (`evicted`), after the Studio's edit socket has closed (`idle`), and on a warm hub (`warm`), each broken down by stage (Studio send, hub publish, tab receive, the framework's refresh, the DOM). It runs the example's production build under `wrangler dev` (real WebSockets), the hub from this checkout (`e2e/bench/hub/`), the Studio's own live-edit transport, and the mock Sanity API with Sanity's timings (`/listen` ~50 ms and the Live Content API ~1 s after a save, a query round trip, 3,000 filler documents for the mirror to load). It needs ports 4310–4312 and 8799.
+`e2e/bench/first-edit.ts` measures how long an unsaved Studio edit takes to show on the preview page: the first keystrokes after the hub starts (`cold`), after it restarts while a page is open (`evicted`), after the Studio's edit socket has closed (`idle`), and on a warm hub (`warm`), each broken down by stage (Studio send, hub publish, tab receive, the framework's refresh, the DOM). It runs the example's production build under `wrangler dev` (real WebSockets), the hub from this checkout (`e2e/bench/hub/`), the Studio's own live-edit transport, and the mock Sanity API with Sanity's timings (`/listen` ~50 ms and the Live Content API ~1 s after a save, a query round trip, 3,000 filler documents for the mirror to load). It needs port 4310 (the mock), the example's port from `e2e/targets.ts` and 8799 (the hub).
 
 ```bash
 # after the steps above (the root's npm ci and build, the example's npm ci, the suite's)
@@ -752,7 +752,7 @@ node bench/first-edit.ts --target sveltekit --assert           # fail if a first
 
 It is not part of CI: each run builds the example and restarts the hub per scenario (a few minutes). `--assert` fails when a first edit's median is over three times the warm median plus 500 ms.
 
-To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route and cookies) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
+To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route, cookies and bar placement) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
 
 ## License
 

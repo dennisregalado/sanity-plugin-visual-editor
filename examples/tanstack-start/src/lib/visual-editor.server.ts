@@ -11,6 +11,8 @@ const serverClient = createClient({
   apiVersion: '2025-02-19',
   useCdn: true,
   token: env.SANITY_API_READ_TOKEN,
+  // Only the browser tests (`e2e/`) set this, to reach their local mock of the Sanity API.
+  ...(env.SANITY_API_HOST ? {apiHost: env.SANITY_API_HOST, useProjectHostname: false} : {}),
 })
 
 export const visualEditor = createVisualEditorHandler({

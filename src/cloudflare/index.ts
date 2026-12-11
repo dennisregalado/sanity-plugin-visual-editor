@@ -1,6 +1,14 @@
 import {DurableObject} from 'cloudflare:workers'
-import {Mirror, MirrorBudgetError, baseId, parseTypeList, type RawFetchOptions} from './mirror'
+import {
+  Mirror,
+  MirrorBudgetError,
+  baseId,
+  parseTypeList,
+  type MirrorSync,
+  type RawFetchOptions,
+} from './mirror'
 import {parseSse, type SseEvent} from './sse'
+import {HubStore, STORE_FORMAT, persistEnabled} from './store'
 import {parseRetryAfter, sameSecret, utf8Length} from './util'
 
 /**
@@ -19,10 +27,15 @@ import {parseRetryAfter, sameSecret, utf8Length} from './util'
  *   (The `invalidate-tags` Sanity Function never fires for draft edits, tested 2026-11-23.)
  * - Downstream: when a result's hash changes, its key is appended to an in-memory log and sent at
  *   once to every tab's WebSocket (`/socket`); tabs that cannot open one long-poll (`/events`).
- *   A tab resumes from its cursor. Nothing here touches Durable Object storage: on Workers, the
- *   output gate holds a Durable Object's outgoing messages until its storage writes are
- *   confirmed, and with a durable log (`agents/streams`) every update reached the tab ~3 s late
- *   (2026-11-23).
+ *   A tab resumes from its cursor. The log is in memory only: on Workers, the output gate holds a
+ *   Durable Object's outgoing messages until its storage writes are confirmed, and with a durable
+ *   log (`agents/streams`) every update reached the tab ~3 s late (2026-11-23). A new instance
+ *   starts a new epoch, so a cursor from before a restart always gets a `reset`.
+ * - Restarts (`store.ts`, `PREVIEW_HUB_PERSIST`): the mirror's documents are saved to Durable
+ *   Object storage, batched and unconfirmed (no output gate), so an instance that starts after an
+ *   eviction or a deploy compares the saved documents' `_rev`s with Sanity's and fetches only what
+ *   changed, instead of the whole dataset. Saved documents are used only after that check, and
+ *   query results are never saved: a first read after a restart goes to Sanity, as before.
  * - Large datasets: when the mirror's bulk load exceeds its budget
  *   (`PREVIEW_HUB_MIRROR_MAX_BYTES`), the hub runs refetch-only: no local evaluation, no `/listen`,
  *   every change found by the Live Content API refetch (~1 s instead of ~50 ms).
@@ -179,6 +192,14 @@ const SOCKET_MAX_AGE_MS = 15 * 60_000
 const SOCKET_MAX_AGE_JITTER_MS = 5 * 60_000
 /** Mirror change times older than this no longer matter to {@link SETTLE_MS} checks. */
 const CHANGED_AT_TTL_MS = 5 * 60_000
+/** A save no instance has started from for this long is deleted (by an alarm). */
+const RETENTION_MS = 7 * 24 * 60 * 60_000
+/**
+ * After a load, the mirror is compared with Sanity's `_rev`s once more, this long after `/listen`
+ * connected: a write in the second before it connected can be in neither the load nor the stream
+ * (the query API trails `/listen` by ~1 s).
+ */
+const CONFIRM_DELAY_MS = 3_000
 
 /**
  * Carries `PREVIEW_HUB_SECRET` from the site to the hub Worker. Must match `SECRET_HEADER` in
@@ -209,6 +230,13 @@ export interface PreviewHubEnv {
    */
   PREVIEW_HUB_MIRROR_MAX_BYTES?: string
   /**
+   * `off` keeps the mirror in memory only (and one hub instance per deployed version, as before).
+   * Default on: the mirror's documents are saved to Durable Object storage so an instance that
+   * starts after an eviction or a deploy revalidates them instead of downloading every document,
+   * and the instance is named by perspective alone, so a deploy finds the save.
+   */
+  PREVIEW_HUB_PERSIST?: string
+  /**
    * When set, every request must carry it in the `x-preview-hub-secret` header, or gets a 401.
    * Pass the same value as `secret` to `createPreviewHubClient`.
    */
@@ -225,11 +253,40 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   #recentEvents: {at: number; tags: string[]}[] = []
   /** When each base ID last changed in the mirror: a `/listen` mutation or an unsaved edit. */
   #changedAt = new Map<string, number>()
-  #mirror = new Mirror((query, params, options) => this.#fetchRaw(query, params, options), {
+  /** Durable Object storage for the mirror's documents (`PREVIEW_HUB_PERSIST`). */
+  #persist: HubStore = new HubStore(this.ctx.storage, {
+    enabled: persistEnabled(this.env.PREVIEW_HUB_PERSIST),
+    config: (): string =>
+      JSON.stringify([
+        STORE_FORMAT,
+        this.env.SANITY_PROJECT_ID,
+        this.env.SANITY_DATASET,
+        this.env.SANITY_API_VERSION,
+        this.#mirror.loadQuery,
+      ]),
+    retentionMs: RETENTION_MS,
+  })
+  #mirror: Mirror = new Mirror((query, params, options) => this.#fetchRaw(query, params, options), {
     onDemandTypes: parseTypeList(this.env.PREVIEW_HUB_ON_DEMAND_TYPES),
     listenExcludedTypes: parseTypeList(this.env.PREVIEW_HUB_LISTEN_EXCLUDED_TYPES),
     maxBytes: parseByteCount(this.env.PREVIEW_HUB_MIRROR_MAX_BYTES),
+    ...(this.#persist.enabled
+      ? {restore: () => this.#persist.load(this.#mirror.maxBytes), journal: this.#persist}
+      : {}),
+    onLoaded: (sync) => this.#onMirrorLoaded(sync),
   })
+  /** Cold-start timings from construction, for `/stats`. */
+  #startedAt = performance.now()
+  #startup = {
+    firstResultMs: null as number | null,
+    mirrorReadyMs: null as number | null,
+    /** Bytes of Sanity responses (query and mirror fetches) since construction. */
+    sanityBytes: 0,
+  }
+  /** Requests served by this instance (alarms aside). */
+  #requests = 0
+  /** Resolves when the current `/listen` connection says `welcome`. */
+  #welcome = deferred()
   /** Size of the mirror's last bulk load, or where it was given up. */
   #mirrorBytes: number | null = null
   #lastMutationAt = 0
@@ -303,6 +360,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     const key = await fingerprint(query, params)
     if (label) this.#label(key, label)
     const entry = this.#entries.get(key)
+    this.#startup.firstResultMs ??= entry ? this.#sinceStart() : null
     if (entry) {
       entry.usedAt = Date.now()
       // A page opening is a good time to give a distrusted query another chance (after the
@@ -319,7 +377,25 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       pending = this.#load(key, query, params).finally(() => this.#inflight.delete(key))
       this.#inflight.set(key, pending)
     }
-    return (await pending) as T
+    const result = await pending
+    this.#startup.firstResultMs ??= this.#sinceStart()
+    return result as T
+  }
+
+  #sinceStart(): number {
+    return Math.round(performance.now() - this.#startedAt)
+  }
+
+  /**
+   * The cleanup alarm (set when a save is made or restored): a save no instance has started from
+   * for {@link RETENTION_MS} is deleted. An instance busy since it last set the alarm sets it again.
+   */
+  async alarm(): Promise<void> {
+    if (this.#requests > 0 && Date.now() - this.#lastActive < RETENTION_MS) {
+      await this.#persist.refreshAlarm()
+      return
+    }
+    await this.#persist.clear()
   }
 
   /**
@@ -331,6 +407,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
    * - `GET /stats` → entry counts by local state and timings, for debugging.
    */
   async fetch(request: Request): Promise<Response> {
+    this.#requests++
     const url = new URL(request.url)
     if (url.pathname === '/query' && request.method === 'POST') {
       const {query, params, label} = (await request.json()) as {
@@ -364,6 +441,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         lastLocalFlush: this.#lastLocalFlush,
         upstream: this.#streamStatus,
         lastVerifyNote: this.#lastVerifyNote,
+        startup: this.#startup,
+        persistence: {
+          ...this.#persist.stats,
+          restored: this.#mirror.lastSync?.source === 'restore',
+          lastSync: this.#mirror.lastSync,
+          lastRevalidation: this.#mirror.lastRevalidation,
+        },
       })
     }
     if (url.pathname === '/socket') return this.#socket(request)
@@ -656,6 +740,33 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     this.#mirrorBytes = error.bytes
     this.#verifyPending.clear()
     this.#restPending.clear()
+    // Nothing to save, and a save over the budget would be loaded again only to be given up.
+    void this.#persist.clear()
+  }
+
+  /**
+   * A mirror load finished: note the timing and, with a store (or when mutations were dropped
+   * during the load), revalidate once `/listen` has been connected a while.
+   */
+  #onMirrorLoaded(sync: MirrorSync) {
+    this.#startup.mirrorReadyMs ??= this.#sinceStart()
+    if (sync.source === 'restore') this.#mirrorBytes = sync.bytes
+    if (!this.#persist.enabled && !this.#mirror.needsRevalidation) return
+    const welcome = this.#welcome.promise
+    void welcome.then(async () => {
+      await sleep(CONFIRM_DELAY_MS)
+      this.#queue('sweep', async () => {
+        if (this.#mirror.lastSync !== sync) return
+        const bases = await this.#mirror.revalidate()
+        if (!bases.length) return
+        this.#lastMutationAt = Date.now()
+        for (const base of bases) {
+          this.#changedAt.set(base, this.#lastMutationAt)
+          this.#editedDocs.add(base)
+        }
+        this.#scheduleLocal()
+      })
+    })
   }
 
   /** Evaluate a query locally; `null` when the mirror cannot answer it. */
@@ -857,15 +968,16 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     url.searchParams.set('perspective', 'raw')
     url.searchParams.set('returnQuery', 'false')
     if (!options) return (await this.#post(url, query, params)).result
+    const bulk = options.kind !== 'manifest'
     try {
       const {result, bytes} = await this.#post(url, query, params, {
         maxBytes: options.maxBytes || Infinity,
         timeoutMs: BULK_TIMEOUT_MS,
       })
-      this.#mirrorBytes = bytes ?? null
+      if (bulk) this.#mirrorBytes = bytes ?? null
       return result
     } catch (error) {
-      if (error instanceof MirrorBudgetError) this.#mirrorBytes = error.bytes
+      if (error instanceof MirrorBudgetError && bulk) this.#mirrorBytes = error.bytes
       throw error
     }
   }
@@ -892,8 +1004,13 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
         (await response.text()).slice(0, 500),
       )
     }
-    if (options.maxBytes === undefined) return response.json()
+    if (options.maxBytes === undefined) {
+      const text = await response.text()
+      this.#startup.sanityBytes += text.length
+      return JSON.parse(text) as QueryResponse
+    }
     const {text, bytes} = await readLimited(response, options.maxBytes)
+    this.#startup.sanityBytes += bytes
     return {...(JSON.parse(text) as QueryResponse), bytes}
   }
 
@@ -911,6 +1028,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     controller.signal.addEventListener('abort', () => listener.abort())
     this.#upstream = controller
     this.#listener = listener
+    this.#welcome = deferred()
     // Refetch-only already (the mirror's load was given up): `/listen` would serve nothing.
     if (!this.#refetchOnly) void this.#followListener(listener.signal)
     void this.#followLive(controller.signal)
@@ -1031,13 +1149,16 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
           // over and re-verify every query against Sanity.
           if (connected) this.#resetLocal()
           connected = true
+          this.#welcome.resolve()
         } else if (event.event === 'mutation') {
-          const {documentId, transition, result} = JSON.parse(event.data) as {
+          const {documentId, transition, result, timestamp} = JSON.parse(event.data) as {
             documentId: string
             transition: string
             result?: {_id: string; _type?: string}
+            timestamp?: string
           }
-          if (this.#mirror.loaded && this.#mirror.apply(documentId, result, transition)) {
+          // While the mirror loads, the mutation is held and applied after the load.
+          if (this.#mirror.apply(documentId, result, transition, timestamp)) {
             this.#lastMutationAt = Date.now()
             this.#changedAt.set(baseId(documentId), this.#lastMutationAt)
             this.#editedDocs.add(baseId(documentId))
@@ -1435,6 +1556,12 @@ function firstDifference(a: unknown, b: unknown, path = '$'): string | null {
   return `${path}: sanity=${show(a)} local=${show(b)}`
 }
 
+function deferred(): {promise: Promise<void>; resolve: () => void} {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => (resolve = done))
+  return {promise, resolve}
+}
+
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -1562,9 +1689,13 @@ export default {
     if (!/^[\w.,-]{1,256}$/.test(perspective) || ['raw', 'published'].includes(perspective)) {
       return new Response('Invalid perspective', {status: 400})
     }
-    // One instance per deployed version: an instance with open upstream streams is not
-    // restarted on deploy and would keep running the old code. The old instance shuts down
-    // once it has had no tabs and no reads for IDLE_MS.
-    return env.PREVIEW_HUB.getByName(`${perspective}|${env.CF_VERSION_METADATA.id}`).fetch(request)
+    // With persistence (the default), one instance per perspective: a deploy restarts it with
+    // the new code (at once with `code_update_strategy: immediate`, else within its `max_delay`,
+    // 300 s by default), and the new code finds the documents it saved. Without, one instance
+    // per deployed version, as before: the old one shuts down once idle.
+    const name = persistEnabled(env.PREVIEW_HUB_PERSIST)
+      ? perspective
+      : `${perspective}|${env.CF_VERSION_METADATA.id}`
+    return env.PREVIEW_HUB.getByName(name).fetch(request)
   },
 }

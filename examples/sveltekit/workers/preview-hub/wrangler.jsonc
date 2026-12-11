@@ -10,9 +10,12 @@
   "preview_urls": false,
   "durable_objects": {
     "bindings": [{"name": "PREVIEW_HUB", "class_name": "PreviewHub"}],
-    // Tabs move to a new deploy at once instead of up to five minutes later.
+    // A deploy restarts the hub on the new code at once (instead of up to five minutes later); it
+    // restores its saved mirror and tabs reconnect.
     "code_update_strategy": {"mode": "immediate"},
   },
+  // SQLite-backed storage, where the hub saves its mirror between restarts (`PREVIEW_HUB_PERSIST`).
+  // A hub deployed with this migration needs no new one.
   "migrations": [{"tag": "v1", "new_sqlite_classes": ["PreviewHub"]}],
   "version_metadata": {"binding": "CF_VERSION_METADATA"},
   // Secrets (`wrangler secret put <NAME> -c workers/preview-hub/wrangler.jsonc`): SANITY_API_READ_TOKEN,
@@ -24,5 +27,8 @@
     // Optional, comma-separated (see the README): types kept out of the hub's bulk load and listen stream.
     // "PREVIEW_HUB_ON_DEMAND_TYPES": "product,productVariant",
     // "PREVIEW_HUB_LISTEN_EXCLUDED_TYPES": "productVariant",
+    // Saving the mirror to Durable Object storage is on by default (billed as rows written: see
+    // the README). "off" keeps it in memory only.
+    // "PREVIEW_HUB_PERSIST": "off",
   },
 }

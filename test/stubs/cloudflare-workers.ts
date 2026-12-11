@@ -1,6 +1,6 @@
 /** Test stand-in for the Workers runtime's `cloudflare:workers` module (see vitest.config.ts). */
 export class DurableObject<Env = unknown> {
-  protected readonly ctx: unknown
+  protected readonly ctx: any
   protected readonly env: Env
   constructor(ctx: unknown, env: Env) {
     this.ctx = ctx

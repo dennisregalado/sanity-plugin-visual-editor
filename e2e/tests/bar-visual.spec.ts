@@ -5,14 +5,15 @@
  *   perspective switcher and the action buttons, the parts of the bar no example option changes.
  *   The bar is the same package on every framework, so these must be the same pixels everywhere;
  *   a target that drifts fails here.
- * - Per target (`<state>-<target>.png`): the whole strip, and the window with each menu open.
- *   These follow the example's own options (where the bar sits, whether search is on), so they
- *   guard each target against regressions rather than compare targets.
+ * - Per placement (`<state>-top.png`, `<state>-bottom.png`): the whole strip, and the window with
+ *   each menu open. Where the bar sits changes its border and the direction menus open, so these
+ *   are shared by the targets that place the bar alike (with the same options: search on for every
+ *   top bar today, off for the bottom one).
  *
  * Kept stable: fixed viewport and scale, Inter served from a pinned package, animations and
  * reduced motion off, no live-updates toast, the page under the bar hidden, no hover or focus
- * highlight left on a menu, and the share menu's QR code (a fresh random link each time) hidden. (Playwright's own `mask`
- * fails on the bar's same-origin frame: "Sharing constructed stylesheets in multiple documents".)
+ * highlight left on a menu, and the share menu's QR code (a fresh random link each time) hidden.
+ * (Playwright's own `mask` fails on the bar's same-origin frame: "Sharing constructed stylesheets in multiple documents".)
  */
 import type {Locator, Page} from '@playwright/test'
 
@@ -93,12 +94,12 @@ async function expectBar(page: Page, target: Target, state: string) {
   await parkPointer(page)
   await expect(perspectiveGroup(page)).toHaveScreenshot(`${state}-perspective.png`)
   await expect(actionsGroup(page)).toHaveScreenshot(`${state}-actions.png`)
-  await expect(barStrip(page)).toHaveScreenshot(`${state}-${target.name}.png`)
+  await expect(barStrip(page)).toHaveScreenshot(`${state}-${target.barPosition}.png`)
 }
 
 async function expectMenu(page: Page, target: Target, state: string) {
   await settleMenu(page)
-  await expect(page).toHaveScreenshot(`${state}-${target.name}.png`)
+  await expect(page).toHaveScreenshot(`${state}-${target.barPosition}.png`)
 }
 
 /** Hides the QR code (it encodes a new random link each time) and the mark over it. */

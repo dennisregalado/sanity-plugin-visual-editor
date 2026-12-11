@@ -267,3 +267,27 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
 }
 
 export type PreviewRoutes = ReturnType<typeof createPreviewRoutes>
+
+/**
+ * The answer to a tab's hub route while preview shows a perspective with no hub (Published, or
+ * raw): reads go straight to Sanity. `204` for the socket and long poll, so the tab stops trying;
+ * an explanation for the debug routes; `null` for any other route. For adapters that prove
+ * preview with a cookie rather than a ticket.
+ */
+export function noHubResponse(route: string | null, perspective: unknown): Response | null {
+  if (route === 'socket' || route === 'events') {
+    return new Response(null, {status: 204, headers: NO_STORE})
+  }
+  if (route === 'hub/stats' || route === 'hub/bench') {
+    return Response.json(
+      {
+        hub: null,
+        perspective: String(perspective ?? ''),
+        reason:
+          'This perspective has no hub: reads go straight to Sanity. Switch the preview bar to Drafts or a release.',
+      },
+      {headers: NO_STORE},
+    )
+  }
+  return null
+}

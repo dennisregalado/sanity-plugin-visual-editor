@@ -38,6 +38,7 @@ import {
   createPreviewHubClient,
   createPreviewRoutes,
   deleteCookieHeader,
+  noHubResponse,
   previewHubName,
   PREVIEW_ROUTES_PATH,
   renderPreviewLinkErrorHtml,
@@ -403,20 +404,8 @@ export function handleVisualEditor(options: HandleVisualEditorOptions) {
       const hubName = sanity?.previewEnabled ? previewHubName(perspective) : null
       if (sanity?.previewEnabled && !hubName && route) {
         // Published (or raw) in preview has no hub: reads go straight to Sanity.
-        if (route === 'socket' || route === 'events') {
-          return new Response(null, {status: 204, headers: PRIVATE_HEADERS})
-        }
-        if (route === 'hub/stats' || route === 'hub/bench') {
-          return Response.json(
-            {
-              hub: null,
-              perspective: String(perspective ?? ''),
-              reason:
-                'This perspective has no hub: reads go straight to Sanity. Switch the preview bar to Drafts or a release.',
-            },
-            {headers: PRIVATE_HEADERS},
-          )
-        }
+        const noHub = noHubResponse(route, perspective)
+        if (noHub) return noHub
       }
       const response = await routes.handle(event.request, {fallbackHub: () => hubName})
       if (response) return response

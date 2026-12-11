@@ -8,7 +8,7 @@ vi.mock('@sanity/preview-url-secret', () => ({
 
 const {createLiveEditToken, createLiveTicket, LIVE_EDIT_COOKIE, previewHubName, verifyLiveTicket} =
   await import('../src/server/preview-hub')
-const {createPreviewRoutes} = await import('../src/server/preview-routes')
+const {createPreviewRoutes, noHubResponse} = await import('../src/server/preview-routes')
 
 const SECRET = 'test-secret'
 const ORIGIN = 'https://shop.example'
@@ -135,6 +135,20 @@ describe('createPreviewRoutes', () => {
     expect(await r.upgrade(new Request(url))).toBeNull()
     expect(await r.upgrade(new Request(`${ORIGIN}/products/a`, upgrade))).toBeNull()
     expect(await r.upgrade(new Request(`${ORIGIN}/api/preview/events`, upgrade))).toBeNull()
+  })
+
+  test('socket: without a hub, the upgrade is refused with a body-carrying status, never 204', async () => {
+    // Cloudflare's Vite plugin hands a refused upgrade's body to a `Response`; a `204` threw and
+    // took the dev server down. The tab can't see the status: it falls back to the 204 long poll.
+    const none = createPreviewRoutes({secret: SECRET, hub: () => undefined})
+    const ticket = encodeURIComponent(await createLiveTicket(SECRET, 'drafts'))
+    const upgrade = {headers: {upgrade: 'websocket'}}
+    const refused = await none.upgrade(
+      new Request(`${ORIGIN}/api/preview/socket?ticket=${ticket}`, upgrade),
+    )
+    expect(refused?.status).toBe(404)
+    expect(noHubResponse('socket', 'published')?.status).toBe(404)
+    expect(noHubResponse('events', 'published')?.status).toBe(204)
   })
 
   test('live edits: a valid preview secret starts a session; its cookie sends edits', async () => {

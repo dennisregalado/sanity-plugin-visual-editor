@@ -161,10 +161,9 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
       const name = await tabHub(request, url, fallbackHub)
       if (!name) return text('Preview mode only', 403)
       const hub = hubFor(name)
-      // 204: nothing to follow (no hub binding). The tab stops trying.
-      return hub
-        ? hub.socket(cursorSearch(url))
-        : new Response(null, {status: 204, headers: NO_STORE})
+      // Nothing to follow (no hub binding): the socket fails, the tab falls back to the long poll,
+      // whose `204` stops it.
+      return hub ? hub.socket(cursorSearch(url)) : noHubSocket()
     }
 
     if (route === 'events' && method === 'GET') {
@@ -269,15 +268,25 @@ export function createPreviewRoutes(options: PreviewRoutesOptions) {
 export type PreviewRoutes = ReturnType<typeof createPreviewRoutes>
 
 /**
+ * Refuses a tab's WebSocket when there is no hub to follow. A browser can't see why an upgrade
+ * failed, so the status means nothing to the tab (it falls back to the long poll, whose `204`
+ * stops it). It is not `204`: Cloudflare's Vite plugin (miniflare) gives a refused upgrade's body
+ * to a `Response`, which throws for a `204`, and the uncaught error took `vite dev` down.
+ */
+function noHubSocket() {
+  return text('No preview hub to follow', 404)
+}
+
+/**
  * The answer to a tab's hub route while preview shows a perspective with no hub (Published, or
- * raw): reads go straight to Sanity. `204` for the socket and long poll, so the tab stops trying;
+ * raw): reads go straight to Sanity. `204` for the long poll, so the tab stops trying, and a
+ * refused upgrade for the socket;
  * an explanation for the debug routes; `null` for any other route. For adapters that prove
  * preview with a cookie rather than a ticket.
  */
 export function noHubResponse(route: string | null, perspective: unknown): Response | null {
-  if (route === 'socket' || route === 'events') {
-    return new Response(null, {status: 204, headers: NO_STORE})
-  }
+  if (route === 'socket') return noHubSocket()
+  if (route === 'events') return new Response(null, {status: 204, headers: NO_STORE})
   if (route === 'hub/stats' || route === 'hub/bench') {
     return Response.json(
       {

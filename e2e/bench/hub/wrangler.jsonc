@@ -1,0 +1,20 @@
+// The benchmark's preview hub (`e2e/bench/first-edit.ts`): the example hub's settings, under the
+// name the examples' service bindings look for, reading the local mock Sanity API.
+{
+  "$schema": "../../../examples/sveltekit/node_modules/wrangler/config-schema.json",
+  "name": "example-preview-hub",
+  "main": "index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{"name": "PREVIEW_HUB", "class_name": "PreviewHub"}],
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["PreviewHub"]}],
+  "version_metadata": {"binding": "CF_VERSION_METADATA"},
+  "vars": {
+    "SANITY_PROJECT_ID": "e2etest",
+    "SANITY_DATASET": "production",
+    "SANITY_API_VERSION": "2025-02-19",
+    "SANITY_API_READ_TOKEN": "e2e-placeholder-token",
+    "MOCK_SANITY_HOST": "http://127.0.0.1:4310",
+  },
+}

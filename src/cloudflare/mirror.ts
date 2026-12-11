@@ -8,6 +8,8 @@ type QueryParams = Record<string, unknown>
 /** A perspective's documents, kept current one document at a time. */
 interface View {
   stack: {releases: string[]; withDrafts: boolean}
+  /** Whether unsaved Studio edits show (see {@link Mirror.evaluate}'s `saved`). */
+  overlays: boolean
   /** Base ID → the document the perspective sees, with `_id` set to the base ID. */
   byId: Map<string, Doc>
   /** Rebuilt from `byId` on demand after a change (references only, no copies). */
@@ -665,10 +667,18 @@ export class Mirror {
   /**
    * Evaluate a GROQ query against the given perspective. `->` looks documents up by ID and
    * fetches any the mirror does not hold yet (on-demand types), so references resolve as on Sanity.
+   * With `saved`, unsaved Studio edits are left out: the documents as Sanity has them, to compare
+   * with a result from Sanity while an editor types.
    */
-  async evaluate(query: string, params: QueryParams, perspective: string): Promise<unknown> {
+  async evaluate(
+    query: string,
+    params: QueryParams,
+    perspective: string,
+    {saved = false}: {saved?: boolean} = {},
+  ): Promise<unknown> {
     const {tree, indexes} = this.#parse(query, params)
-    const view = this.#view(perspective)
+    // With no unsaved edits at all, the saved documents are the usual view.
+    const view = this.#view(perspective, !saved || !this.#overlays.size)
     const lists = this.#lists(view)
     const indexParams: QueryParams = {}
     for (const index of indexes) {
@@ -742,14 +752,15 @@ export class Mirror {
   }
 
   /** The document a perspective sees for one base ID, or `undefined`. */
-  #choose(base: string, stack: View['stack']): Doc | undefined {
+  #choose(base: string, stack: View['stack'], overlays = true): Doc | undefined {
     let chosen: Doc | undefined
     const versions = this.#versions.get(base)
+    const overlay = (id: string) => (overlays ? this.#overlays.get(id)?.doc : undefined)
     for (const release of stack.releases) {
-      chosen ??= this.#overlays.get(`versions.${release}.${base}`)?.doc ?? versions?.get(release)
+      chosen ??= overlay(`versions.${release}.${base}`) ?? versions?.get(release)
     }
     if (stack.withDrafts) {
-      chosen ??= this.#overlays.get(`drafts.${base}`)?.doc ?? this.#docs.get(`drafts.${base}`)
+      chosen ??= overlay(`drafts.${base}`) ?? this.#docs.get(`drafts.${base}`)
     }
     chosen ??= this.#docs.get(base)
     return chosen && {...chosen, _id: base, _originalId: chosen._id}
@@ -758,7 +769,7 @@ export class Mirror {
   /** Re-choose one base ID in every built view. */
   #refresh(base: string) {
     for (const view of this.#views.values()) {
-      const doc = this.#choose(base, view.stack)
+      const doc = this.#choose(base, view.stack, view.overlays)
       if (doc) view.byId.set(base, doc)
       else view.byId.delete(base)
       view.docs = null
@@ -771,8 +782,11 @@ export class Mirror {
    * (in stack order), the draft (if `drafts` is in the stack) and the published document, with
    * `_id` set to the base ID and `_originalId` to the document chosen.
    */
-  #view(perspective: string): View {
-    const cached = this.#views.get(perspective)
+  #view(perspective: string, overlays = true): View {
+    // Without overlays: built for the first check made while an editor types, then kept current
+    // like the others (it holds references, not copies).
+    const name = overlays ? perspective : `${perspective}|saved`
+    const cached = this.#views.get(name)
     if (cached) return cached
 
     const names = perspective.split(',')
@@ -780,16 +794,16 @@ export class Mirror {
       releases: names.filter((name) => name !== 'drafts' && name !== 'published'),
       withDrafts: names.includes('drafts'),
     }
-    const view: View = {stack, byId: new Map(), docs: null, byType: null}
+    const view: View = {stack, overlays, byId: new Map(), docs: null, byType: null}
     const seen = new Set<string>()
     for (const id of this.#docs.keys()) {
       const base = baseId(id)
       if (seen.has(base)) continue
       seen.add(base)
-      const doc = this.#choose(base, stack)
+      const doc = this.#choose(base, stack, overlays)
       if (doc) view.byId.set(base, doc)
     }
-    this.#views.set(perspective, view)
+    this.#views.set(name, view)
     return view
   }
 

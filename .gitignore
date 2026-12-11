@@ -67,3 +67,6 @@ bun.lockb
 e2e/playwright-report
 e2e/test-results
 e2e/baseline-results
+# The first-edit benchmark's hub storage and results
+e2e/bench/.state
+e2e/bench/results

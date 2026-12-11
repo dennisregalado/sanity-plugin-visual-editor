@@ -740,6 +740,18 @@ Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective
 
 The committed baselines are the ones CI renders (Chromium on `ubuntu-latest`): text antialiasing differs between machines, even between Linux ones, so baselines rendered elsewhere fail in CI by a few pixels. When a screenshot fails, the job uploads `e2e-baselines-<example>`, every screenshot as that runner rendered it. For a deliberate visual change, push it, download those artifacts, check the images, and copy them into `e2e/tests/__screenshots__/` (a shared baseline must come out the same in every example's artifact). Locally, `npm run test:update` rewrites the baselines from your machine's rendering, which is useful for reviewing a change but not for committing.
 
+### First-edit benchmark
+
+`e2e/bench/first-edit.ts` measures how long an unsaved Studio edit takes to show on the preview page: the first keystrokes after the hub starts (`cold`), after it restarts while a page is open (`evicted`), after the Studio's edit socket has closed (`idle`), and on a warm hub (`warm`), each broken down by stage (Studio send, hub publish, tab receive, the framework's refresh, the DOM). It runs the example's production build under `wrangler dev` (real WebSockets), the hub from this checkout (`e2e/bench/hub/`), the Studio's own live-edit transport, and the mock Sanity API with Sanity's timings (`/listen` ~50 ms and the Live Content API ~1 s after a save, a query round trip, 3,000 filler documents for the mirror to load). It needs port 4310 (the mock), the example's port from `e2e/targets.ts` and 8799 (the hub).
+
+```bash
+# after the steps above (the root's npm ci and build, the example's npm ci, the suite's)
+cd e2e && node bench/first-edit.ts --target next --runs 5    # or --target sveltekit
+node bench/first-edit.ts --target sveltekit --assert           # fail if a first edit is slow
+```
+
+It is not part of CI: each run builds the example and restarts the hub per scenario (a few minutes). `--assert` fails when a first edit's median is over three times the warm median plus 500 ms.
+
 To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route, cookies and bar placement) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
 
 ## License

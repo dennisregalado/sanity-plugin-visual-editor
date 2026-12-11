@@ -671,6 +671,28 @@ The bar's page renders `mountPreviewBar(element, await editor.loadBar(context))`
 
 After setup or upgrades, follow [TESTING.md](./TESTING.md) (designed for both humans and AI agents) to verify `/p/<code>` links, Visual Editor, click-to-edit overlays, keystroke live edits, Preview Hub stats, and Cloudflare WebSocket `101` upgrades end-to-end.
 
+### Browser tests (this repository)
+
+`e2e/` runs one Playwright suite against every example app (`examples/sveltekit`, `examples/next`): entering preview from the Studio's preview URL, switching perspective, minting and opening `/p/<code>` links (and a link's recipient getting `403` on sharing), exiting preview, what published visitors get, and screenshots of the bar. The examples' dev servers talk to a local mock of the Sanity API (`e2e/mock-sanity/`, fixed documents in `e2e/fixtures/`), so the suite needs no project, token or network. CI runs it per example (the `e2e` job).
+
+```bash
+# at the repository root: build the library, then install an example and the suite
+npm ci && npm run build
+(cd examples/sveltekit && npm ci)    # and/or examples/next
+cd e2e && npm ci && npx playwright install chromium
+
+npm test                             # every example; it starts the dev servers and the mock
+E2E_TARGETS=next npm test            # one example
+```
+
+Move an example's `.dev.vars` aside first: Wrangler prefers it to the suite's settings. Ports 4310–4312 must be free.
+
+Screenshot baselines live in `e2e/tests/__screenshots__/`. The bar's perspective switcher and action buttons share one baseline across every example (they must render the same pixels on every framework); the whole strip and the open menus have one per example.
+
+The committed baselines are the ones CI renders (Chromium on `ubuntu-latest`): text antialiasing differs between machines, even between Linux ones, so baselines rendered elsewhere fail in CI by a few pixels. When a screenshot fails, the job uploads `e2e-baselines-<example>`, every screenshot as that runner rendered it. For a deliberate visual change, push it, download those artifacts, check the images, and copy them into `e2e/tests/__screenshots__/` (a shared baseline must come out the same in every example's artifact). Locally, `npm run test:update` rewrites the baselines from your machine's rendering, which is useful for reviewing a change but not for committing.
+
+To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route and cookies) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
+
 ## License
 
 MIT

@@ -91,3 +91,75 @@ jobs:
         if: matrix.example == 'next' || matrix.example == 'tanstack-start' || matrix.example == 'react-router'
         working-directory: examples/${{ matrix.example }}
         run: npm run check:size
+
+  # Browser tests (`e2e/`, Playwright): the same scenarios and bar screenshots against each
+  # example's dev server, with a local mock of the Sanity API. No Sanity access and no secrets.
+  # Add an example by adding its target in `e2e/targets.ts` and a line here.
+  e2e:
+    name: e2e (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - example: sveltekit
+          - example: next
+    env:
+      E2E_TARGETS: ${{ matrix.example }}
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/${{ matrix.example }}/package-lock.json
+            e2e/package-lock.json
+      - name: Build the library
+        run: |
+          npm ci
+          npm run build
+      # As in the `examples` job: the example resolves only what its own install provides.
+      - name: Remove the root node_modules
+        run: rm -rf node_modules
+      - name: Install the example
+        working-directory: examples/${{ matrix.example }}
+        run: npm ci
+      - name: Install the browser tests and Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Type-check the browser tests
+        working-directory: e2e
+        run: npm run check
+      - name: Browser tests
+        working-directory: e2e
+        run: npx playwright test --trace off
+      - name: Upload the report and screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.example }}
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 14
+      # After a failure, every screenshot rendered by this runner, as the baselines to commit when a
+      # visual change is deliberate (see the README). Never fails the job by itself.
+      - name: Render the screenshot baselines
+        if: failure()
+        working-directory: e2e
+        run: >-
+          npx playwright test tests/bar-visual.spec.ts --update-snapshots=all --retries 0
+          --trace off --output baseline-results --reporter list || true
+      - name: Upload the rendered baselines
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-baselines-${{ matrix.example }}
+          path: e2e/tests/__screenshots__
+          retention-days: 14

@@ -122,6 +122,13 @@ describe('exit', () => {
     expect(cookies[0]).toMatch(new RegExp(`^${PERSPECTIVE_COOKIE}=; Max-Age=0`))
     expect(cookies[1]).toBe('__sanity_preview=; Max-Age=0; Path=/')
   })
+
+  test('deletes with a past Expires too, which survives Next.js rewriting Set-Cookie', async () => {
+    const bar = createPreviewBar({brand})
+    const response = await bar.exit(ctx(), () => {})
+    const [cookie] = response.headers.getSetCookie()
+    expect(cookie).toContain('; Expires=Thu, 01 Jan 1970 00:00:00 GMT;')
+  })
 })
 
 describe('share and open', () => {

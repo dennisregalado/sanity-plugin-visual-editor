@@ -167,4 +167,38 @@ describe('the hub in workerd', () => {
       await two.mf.dispose()
     }
   }, 60_000)
+
+  test('`/queries` answers several reads in one request, in order, each on its own', async () => {
+    const hub = await start(sanity([page('a', 'A'), page('b', 'B')]).outbound)
+    try {
+      const {results} = await hub.call<{results: unknown[]}>('/queries', {
+        method: 'POST',
+        body: JSON.stringify({
+          queries: [
+            {query: '*[_id == $id][0].title', params: {id: 'b'}},
+            {query: 'not groq ((', params: {}},
+            {query: '*[_id == $id][0].title', params: {id: 'a'}, label: 'home'},
+          ],
+        }),
+      })
+      expect(results).toEqual([{result: 'B'}, {error: expect.any(String)}, {result: 'A'}])
+      // The same key as `/query`: one held result for both.
+      expect(
+        (
+          await hub.call('/query', {
+            method: 'POST',
+            body: JSON.stringify({query: '*[_id == $id][0].title', params: {id: 'a'}}),
+          })
+        ).result,
+      ).toBe('A')
+      expect((await hub.call('/stats')).entries).toBe(2)
+      const tooMany = await hub.mf.dispatchFetch('http://hub/queries', {
+        method: 'POST',
+        body: JSON.stringify({queries: Array.from({length: 101}, () => ({query: '1'}))}),
+      })
+      expect(tooMany.status).toBe(400)
+    } finally {
+      await hub.mf.dispose()
+    }
+  }, 60_000)
 })

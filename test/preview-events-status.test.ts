@@ -31,6 +31,10 @@ class FakeWebSocket {
     this.#emit('open')
   }
 
+  message(data: unknown) {
+    this.#emit('message', {data: JSON.stringify(data)})
+  }
+
   #emit(type: string, event: {data?: string} = {}) {
     for (const listener of this.#listeners.get(type) ?? []) listener(event)
   }
@@ -74,6 +78,20 @@ describe('subscribePreviewEvents status', () => {
     const stop = subscribePreviewEvents(() => {}, {onStatus: (status) => statuses.push(status)})
     FakeWebSocket.instances[0]!.open()
     expect(statuses).toEqual(['connected'])
+    stop()
+  })
+
+  test('warns once in the console while the hub says it runs refetch-only', () => {
+    installSocket()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const stop = subscribePreviewEvents(() => {})
+    const socket = FakeWebSocket.instances[0]!
+    socket.open()
+    socket.message({cursor: 'e:1', events: [], notice: 'refetch-only'})
+    socket.message({cursor: 'e:1', events: [], notice: 'refetch-only'})
+    const warned = warn.mock.calls.filter(([line]) => String(line).includes('refetch-only'))
+    expect(warned).toHaveLength(1)
+    warn.mockRestore()
     stop()
   })
 

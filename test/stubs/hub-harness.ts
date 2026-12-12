@@ -359,6 +359,7 @@ export async function poll(hub: PreviewHub, after?: string) {
   return (await (await hub.fetch(new Request(url))).json()) as {
     cursor: string
     reset?: boolean
+    notice?: string
     events: {
       keys: string[]
       results?: Record<string, unknown>

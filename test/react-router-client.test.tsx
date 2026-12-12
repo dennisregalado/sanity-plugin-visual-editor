@@ -56,6 +56,11 @@ vi.mock('#visual-editor-bar', () => ({
 
 const change: PreviewChange = {keys: ['k'], results: {}, labels: {}}
 
+/** The host's one-at-a-time refresh, as `connectVisualEditor` hands it to `onLiveChange`. */
+const liveRefresh = (host: FakeHost) => async () => {
+  await host.options.refresh()
+}
+
 const Props = createContext<VisualEditorProps>({enabled: false})
 
 function RootRoute() {
@@ -168,7 +173,7 @@ describe('<VisualEditor> (react-router/client)', () => {
     await render({enabled: true})
     const host = await mountedHost()
     await vi.waitFor(() => expect(loads).toBe(1))
-    await act(async () => host.options.onLiveChange!(change))
+    await act(async () => host.options.onLiveChange!(change, liveRefresh(host)))
     await vi.waitFor(() => expect(loads).toBe(2))
   })
 
@@ -177,8 +182,8 @@ describe('<VisualEditor> (react-router/client)', () => {
     await render({enabled: true, onLiveChange})
     const host = await mountedHost()
     await vi.waitFor(() => expect(loads).toBe(1))
-    await act(async () => host.options.onLiveChange!(change))
-    expect(onLiveChange).toHaveBeenCalledWith(change)
+    await act(async () => host.options.onLiveChange!(change, liveRefresh(host)))
+    expect(onLiveChange).toHaveBeenCalledWith(change, expect.any(Function))
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(loads).toBe(1)
   })
@@ -232,8 +237,8 @@ describe('<VisualEditor> (react-router/client)', () => {
     expect(hosts).toHaveLength(1)
     expect(host.destroyed).toBe(0)
     // The latest prop is the one called.
-    await act(async () => host.options.onLiveChange!(change))
-    expect(second).toHaveBeenCalledWith(change)
+    await act(async () => host.options.onLiveChange!(change, liveRefresh(host)))
+    expect(second).toHaveBeenCalledWith(change, expect.any(Function))
     expect(first).not.toHaveBeenCalled()
   })
 

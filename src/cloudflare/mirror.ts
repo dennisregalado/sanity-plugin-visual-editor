@@ -19,10 +19,17 @@ interface View {
 
 /**
  * Default on-demand types: Shopify-synced types made up ~21 of one dataset's ~22 MB (2026-11-23:
- * 17,235 variants, 2,701 products). The mirror holds every other document, and only the products
- * that held results reference.
+ * 17,235 variants, 2,701 products), and asset documents ~14 of another's 16 MB (2026-12: every
+ * uploaded image's metadata, palette and blurhash included). Pages dereference only the assets
+ * they show (`asset->`), which the mirror then fetches and keeps current. The mirror holds every
+ * other document, and only the products and assets that held results reference.
  */
-export const DEFAULT_ON_DEMAND_TYPES = ['product', 'productVariant']
+export const DEFAULT_ON_DEMAND_TYPES = [
+  'product',
+  'productVariant',
+  'sanity.imageAsset',
+  'sanity.fileAsset',
+]
 /** Default types left out of `/listen`. Variants never feed preview queries. */
 export const DEFAULT_LISTEN_EXCLUDED_TYPES = ['productVariant']
 

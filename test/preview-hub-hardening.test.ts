@@ -169,10 +169,18 @@ describe('mirror memory budget', () => {
     expect(mirror.missingCount).toBe(1)
   })
 
-  test('a hub over its budget runs refetch-only', async () => {
+  test('a hub over its budget runs refetch-only, and says so loudly', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const {sanity, hub, entry, stats} = setup({PREVIEW_HUB_MIRROR_MAX_BYTES: '10'})
     await hub.query(QUERY)
     await until(async () => (await stats()).refetchOnly === true)
+    // Once, in the hub's logs, with what to do about it.
+    const logged = errors.mock.calls.filter(([line]) => String(line).includes('refetch-only'))
+    expect(logged).toHaveLength(1)
+    expect(String(logged[0][0])).toContain('PREVIEW_HUB_ON_DEMAND_TYPES')
+    errors.mockRestore()
+    // Every message to a tab carries the notice (the tab warns in its console).
+    expect(await poll(hub)).toMatchObject({notice: 'refetch-only'})
     const s = await stats()
     expect(s).toMatchObject({mirrorState: 'over-budget', mirrorMaxBytes: 10, mirror: false})
     expect(s.mirrorBytes).toBeGreaterThan(10)

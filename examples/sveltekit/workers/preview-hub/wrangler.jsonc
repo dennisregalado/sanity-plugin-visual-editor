@@ -25,7 +25,7 @@
     "SANITY_DATASET": "production",
     "SANITY_API_VERSION": "2025-02-19",
     // Optional, comma-separated (see the README): types kept out of the hub's bulk load and listen stream.
-    // "PREVIEW_HUB_ON_DEMAND_TYPES": "product,productVariant",
+    // "PREVIEW_HUB_ON_DEMAND_TYPES": "product,productVariant,sanity.imageAsset,sanity.fileAsset",
     // "PREVIEW_HUB_LISTEN_EXCLUDED_TYPES": "productVariant",
     // Saving the mirror to Durable Object storage is on by default (billed as rows written: see
     // the README). "off" keeps it in memory only.

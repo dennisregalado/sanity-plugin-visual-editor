@@ -55,6 +55,25 @@ interface EventsMessage {
     labels?: Record<string, string[]>
   }[]
   reset?: boolean
+  /** The hub's notice while it lasts (`refetch-only`: unsaved edits show only once saved). */
+  notice?: string
+}
+
+/** Notices already reported by this page: each once. */
+const noticed = new Set<string>()
+
+function reportNotice(notice: string) {
+  if (noticed.has(notice)) return
+  noticed.add(notice)
+  if (notice === 'refetch-only') {
+    console.warn(
+      'Visual Editor: the preview hub runs refetch-only. The dataset is over its ' +
+        'PREVIEW_HUB_MIRROR_MAX_BYTES, so unsaved Studio edits show only once saved. See the ' +
+        "hub's logs and `/api/preview/hub/stats`, and the README's preview hub settings.",
+    )
+  } else {
+    console.warn(`Visual Editor: the preview hub reports ${notice}`)
+  }
 }
 
 /**
@@ -156,6 +175,7 @@ export function subscribePreviewEvents(
   }
 
   const receive = (data: EventsMessage) => {
+    if (data.notice) reportNotice(data.notice)
     // The first message only gives the cursor; a later reset means events were missed.
     if (data.reset && cursor) onChange({keys: [], results: {}, labels: {}})
     cursor = data.cursor

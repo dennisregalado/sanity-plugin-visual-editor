@@ -121,6 +121,8 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
   let warnedNoSecret = false
   // A request's loaders each read its preview state: its cookies are verified once.
   const verified = new WeakMap<Request, Promise<{editor: boolean; linkSession: boolean}>>()
+  // One hub per request and perspective, so reads its loaders start together go as one request.
+  const hubs = new WeakMap<Request, {perspective: string; hub: PreviewHub | null}>()
 
   /** The request's sessions. A valid editor session wins over a link session on the same browser. */
   function sessions(request: Request) {
@@ -306,14 +308,18 @@ export function createVisualEditorHandler(options: VisualEditorHandlerOptions) {
       }
       const perspective = ctx.perspective
       const reader = client.withConfig({perspective, useCdn: false, stega: false})
-      const name = previewHubName(perspective)
-      const found = name ? hubClient.hubFor(name) : null
-      return {
-        previewEnabled: true,
-        perspective,
-        client: reader,
-        hub: found ? withHubFallback(found, (query, params) => reader.fetch(query, params)) : null,
+      const key = JSON.stringify(perspective)
+      let cached = hubs.get(request)
+      if (cached?.perspective !== key) {
+        const name = previewHubName(perspective)
+        const found = name ? hubClient.hubFor(name) : null
+        const hub = found
+          ? withHubFallback(found, (query, params) => reader.fetch(query, params))
+          : null
+        cached = {perspective: key, hub}
+        hubs.set(request, cached)
       }
+      return {previewEnabled: true, perspective, client: reader, hub: cached.hub}
     },
   }
 }

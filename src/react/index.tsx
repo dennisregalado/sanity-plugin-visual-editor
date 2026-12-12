@@ -19,7 +19,12 @@ import type {PreviewBarHost, PreviewChange} from '../host'
 export type VisualEditorHostProps = {
   /** Preview mode is on (from the server: `visualEditor.preview(request)`'s `previewEnabled`). */
   enabled: boolean
-  /** Reruns the page's data in place, no reload (TanStack Router `router.invalidate()`). */
+  /**
+   * Reruns the page's data in place, no reload, and returns a promise that settles once the new
+   * data is on the page: TanStack Router `router.invalidate({sync: true})` (plain `invalidate()`
+   * resolves before the loaders have run), React Router `revalidator.revalidate()`. Refreshes run
+   * one at a time, and a burst of changes while one runs is picked up by one more.
+   */
   refresh: () => unknown
   /** Client-side navigation to a root-relative href (`router.navigate({href})`). */
   navigate: (href: string) => unknown
@@ -31,8 +36,11 @@ export type VisualEditorHostProps = {
   position?: PreviewBarPosition
   /** Follow the realtime preview hub and `refresh` when a change arrives. Default `true`. */
   live?: boolean
-  /** Called with each live change in place of `refresh`. */
-  onLiveChange?: (change: PreviewChange) => void
+  /**
+   * Called with each live change in place of `refresh`. `refresh` is the host's: one at a time,
+   * as live changes are refreshed by default.
+   */
+  onLiveChange?: (change: PreviewChange, refresh: () => Promise<void>) => void
 }
 
 /**
@@ -68,10 +76,10 @@ export function VisualEditorHost({
         live,
         refresh: () => callbacks.current.refresh(),
         navigate: (href) => callbacks.current.navigate(href),
-        onLiveChange: (change) => {
+        onLiveChange: (change, refresh) => {
           const handler = callbacks.current.onLiveChange
-          if (handler) handler(change)
-          else void callbacks.current.refresh()
+          if (handler) handler(change, refresh)
+          else void refresh()
         },
       })
       setHost(mounted)

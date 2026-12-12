@@ -12,6 +12,8 @@ const LIVE_EDIT_HEADER = 'x-live-edit'
 const SECRET_HEADER = 'x-preview-hub-secret'
 /** `query()` and `overlay()` give up after this long by default. */
 export const PREVIEW_HUB_TIMEOUT_MS = 10_000
+/** Reads sent to the hub in one request at most; more go in further requests. */
+export const PREVIEW_HUB_MAX_BATCH = 50
 
 /**
  * Why a call to the preview hub failed: `timeout` (no answer within the timeout), `http` (the hub
@@ -59,7 +61,11 @@ export type PreviewHubClientLike = {
 
 /** The preview hub instance for one perspective. */
 export interface PreviewHub {
-  /** `label` names the remote query reading it; the hub echoes it in events. */
+  /**
+   * `label` names the remote query reading it; the hub echoes it in events. Reads made in the same
+   * moment on the same hub (`Promise.all`) go to the hub in one request: each request is a round
+   * trip to its Durable Object, which is often in another location than the site's Worker.
+   */
   query<T = unknown>(query: string, params?: Record<string, unknown>, label?: string): Promise<T>
   /** Debug: forward a GET to the hub (`/stats`, `/bench`). */
   debug(pathAndSearch: string): Promise<Response>
@@ -143,6 +149,8 @@ export function createPreviewHubClient(
   options: PreviewHubClientOptions = {},
 ) {
   const timeoutMs = options.timeoutMs ?? PREVIEW_HUB_TIMEOUT_MS
+  /** The hub Worker predates `/queries` (answered 404): read one query per request. */
+  let singleReads = false
 
   function hubFor(name: string): PreviewHub | null {
     const service = getService()
@@ -156,16 +164,78 @@ export function createPreviewHubClient(
       return {...extra, [PERSPECTIVE_HEADER]: name, ...(secret ? {[SECRET_HEADER]: secret} : {})}
     }
 
-    return {
-      async query<T>(query: string, params: Record<string, unknown> = {}, label?: string) {
-        const {result} = await callHub<{result: T}>(
-          service,
-          '/query',
+    type Read = {
+      query: string
+      params: Record<string, unknown>
+      label?: string
+      resolve(result: unknown): void
+      reject(error: unknown): void
+    }
+    /** Reads waiting for the next send (the end of this moment). */
+    let batch: Read[] | null = null
+
+    const readOne = (read: Read) =>
+      callHub<{result: unknown}>(
+        service,
+        '/query',
+        headers(),
+        {query: read.query, params: read.params, label: read.label},
+        timeoutMs,
+      ).then(({result}) => read.resolve(result), read.reject)
+
+    async function readMany(reads: Read[]) {
+      let answer: {results: ({result: unknown} | {error: string; status?: number})[]}
+      try {
+        answer = await callHub(
+          service!,
+          '/queries',
           headers(),
-          {query, params, label},
+          {queries: reads.map(({query, params, label}) => ({query, params, label}))},
           timeoutMs,
         )
-        return result
+      } catch (error) {
+        if (error instanceof PreviewHubError && error.status === 404) {
+          singleReads = true
+          await Promise.all(reads.map(readOne))
+        } else {
+          for (const read of reads) read.reject(error)
+        }
+        return
+      }
+      reads.forEach((read, index) => {
+        const item = answer.results?.[index]
+        if (item && !('error' in item)) read.resolve(item.result)
+        else {
+          const status = item && 'status' in item ? item.status : 500
+          const message = item && 'error' in item ? item.error : 'no result'
+          read.reject(new PreviewHubError(`Preview hub: ${message}`, 'http', {status}))
+        }
+      })
+    }
+
+    function send() {
+      const reads = batch ?? []
+      batch = null
+      if (reads.length === 1 || singleReads) {
+        for (const read of reads) void readOne(read)
+        return
+      }
+      for (let start = 0; start < reads.length; start += PREVIEW_HUB_MAX_BATCH) {
+        const chunk = reads.slice(start, start + PREVIEW_HUB_MAX_BATCH)
+        void (chunk.length === 1 ? readOne(chunk[0]) : readMany(chunk))
+      }
+    }
+
+    return {
+      query<T>(query: string, params: Record<string, unknown> = {}, label?: string) {
+        return new Promise<T>((resolve, reject) => {
+          if (!batch) {
+            batch = []
+            // Reads a loader starts together (`Promise.all`) reach here a few microtasks apart.
+            setTimeout(send, 0)
+          }
+          batch.push({query, params, label, resolve: resolve as (result: unknown) => void, reject})
+        })
       },
       debug(pathAndSearch) {
         return service.fetch(`${HUB_ORIGIN}${pathAndSearch}`, {headers: headers()})

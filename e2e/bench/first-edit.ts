@@ -12,7 +12,11 @@
  *   15–20 min), so the first keystroke goes as a POST while it reopens;
  * - `warm`: everything running and verified;
  * - `again`: a second burst a few seconds after the previous scenario's, with whatever state that
- *   left (after `cold`: does the hub recover by itself?).
+ *   left (after `cold`: does the hub recover by itself?);
+ * - `typing`: sustained typing on a warm hub: `--typing-keys` keystrokes `--typing-interval` ms
+ *   apart (default 20 at 100 ms). Reports how long the page takes to settle after the last
+ *   keystroke (its text shown, and every refresh request finished) and how many refresh requests
+ *   the tab issued, and how many ran at once.
  *
  * `idle` and `warm` start from a restarted hub whose queries have been verified, so no scenario
  * depends on what an earlier one left, except `again`.
@@ -31,6 +35,12 @@
  * first keystroke, every second while typing, and once after the last).
  *
  *   node bench/first-edit.ts --target next [--mode prod] [--runs 5] [--think 500] [--assert]
+ *   node bench/first-edit.ts --target tanstack-start --scenarios typing --runs 5
+ *
+ * `--rtt` adds that many ms of round trip to the preview page's HTTP requests (Chromium's network
+ * emulation; WebSocket frames are not delayed), and `--hub-rtt` to every read the storefront makes
+ * from the hub (`bench/hub/`): a deployed storefront is tens of ms from the browser, and its
+ * Worker is often in another location than the hub's Durable Object.
  *
  * `--assert` fails the run when a first keystroke after a hub start is much slower than a warm
  * one: its median above three times the warm median plus {@link ASSERT_SLACK_MS}.
@@ -60,9 +70,13 @@ const {values: args} = parseArgs({
     think: {type: 'string', default: '500'},
     keys: {type: 'string', default: '10'},
     interval: {type: 'string', default: '150'},
+    'typing-keys': {type: 'string', default: '20'},
+    'typing-interval': {type: 'string', default: '100'},
     latency: {type: 'string', default: '80'},
     docs: {type: 'string', default: '3000'},
     persist: {type: 'string', default: 'on'},
+    rtt: {type: 'string', default: '0'},
+    'hub-rtt': {type: 'string', default: '0'},
     'skip-build': {type: 'boolean', default: false},
     assert: {type: 'boolean', default: false},
   },
@@ -77,6 +91,7 @@ const RUNS = Number(args.runs)
 const THINK_MS = Number(args.think)
 const KEYS = Number(args.keys)
 const INTERVAL_MS = Number(args.interval)
+const TYPING = {keys: Number(args['typing-keys']), interval: Number(args['typing-interval'])}
 /** The Studio saves at most once a second while an editor types. */
 const AUTOSAVE_MS = 1_000
 const TIMEOUT_MS = 20_000
@@ -89,6 +104,15 @@ const dir = `${root}examples/${target.dir}`
 const origin = `http://localhost:${target.port}`
 const hubState = `${here}.state`
 const wrangler = `${dir}/node_modules/.bin/wrangler`
+
+/** What the examples on the neutral handler read from their Worker env. */
+const WORKERS_VARS = [
+  'SANITY_API_READ_TOKEN',
+  'VISUAL_EDITOR_SECRET',
+  'SANITY_PROJECT_ID',
+  'SANITY_DATASET',
+  'SANITY_API_HOST',
+]
 
 /** Production builds: how to build each example and serve it under `wrangler dev`. */
 const PROD: Record<string, {build: string; vars: string[]}> = {
@@ -107,6 +131,9 @@ const PROD: Record<string, {build: string; vars: string[]}> = {
     build: 'npx opennextjs-cloudflare build',
     vars: ['SANITY_API_READ_TOKEN', 'VISUAL_EDITOR_SECRET', 'SANITY_API_HOST'],
   },
+  // The Cloudflare Vite plugin writes the built Worker's config, and `wrangler dev` follows it.
+  'tanstack-start': {build: 'npx vite build', vars: WORKERS_VARS},
+  'react-router': {build: 'npx react-router build', vars: WORKERS_VARS},
 }
 
 const children: ChildProcess[] = []
@@ -179,6 +206,7 @@ async function startHub({fresh}: {fresh: boolean}) {
   hub = start(
     `${wrangler} dev -c bench/hub/wrangler.jsonc --port ${HUB_PORT} --persist-to ${hubState}` +
       ` --var MOCK_SANITY_HOST:${MOCK_SANITY_HOST}` +
+      ` --var HUB_RTT_MS:${args['hub-rtt']}` +
       (args.persist === 'off' ? ' --var PREVIEW_HUB_PERSIST:off' : ''),
     e2e,
     {WRANGLER_SEND_METRICS: 'false'},
@@ -225,6 +253,7 @@ function instrument() {
   type Mark = {kind: string; at: number; detail?: unknown}
   const marks: Mark[] = []
   ;(window as unknown as {__bench: Mark[]}).__bench = marks
+  let requests = 0
   const isEvents = (url: string) => /\/api\/preview\/(events|socket)/.test(url)
   const isEdit = (url: string) => /\/api\/preview\/live-edit(\/socket)?(\?|$)/.test(url)
   const received = (data: {events?: unknown[]; reset?: boolean; cursor?: string}, at: number) => {
@@ -262,10 +291,28 @@ function instrument() {
     }
     if (!isEvents(url)) {
       const headers = new Headers(input instanceof Request ? input.headers : init?.headers)
-      if (/__data\.json|_rsc=|\.data(\?|$)/.test(url) || headers.has('rsc')) {
-        marks.push({kind: 'refresh', at: Date.now(), detail: url})
+      // SvelteKit `__data.json`, Next.js RSC, React Router `.data`, TanStack Start server functions.
+      const isRefresh =
+        /__data\.json|_rsc=|\.data(\?|$)|\/_serverFn\//.test(url) || headers.has('rsc')
+      if (!isRefresh) return nativeFetch(input, init)
+      const id = ++requests
+      marks.push({kind: 'refresh', at: Date.now(), detail: {id, url}})
+      const end = (outcome: string) =>
+        marks.push({kind: 'refresh-end', at: Date.now(), detail: {id, outcome}})
+      try {
+        const response = await nativeFetch(input, init)
+        response
+          .clone()
+          .arrayBuffer()
+          .then(
+            () => end('done'),
+            () => end('aborted'),
+          )
+        return response
+      } catch (error) {
+        end('aborted')
+        throw error
       }
-      return nativeFetch(input, init)
     }
     const response = await nativeFetch(input, init)
     const at = Date.now()
@@ -337,14 +384,30 @@ type Sample = {
   dom: number | null
   via: string
   source: string | null
+  /** Last keystroke → its text on the page. */
+  settle: number
+  /** Last keystroke → every refresh request the burst started has finished. */
+  idle: number | null
+  /** Refresh requests the tab started from the first keystroke until it was idle. */
+  refreshes: number
+  /** Most refresh requests in flight at once. */
+  concurrent: number
+  /** Refresh requests that were aborted (the browser stopped waiting; the server may not have). */
+  aborted: number
 }
 
 /**
- * An editor types `--keys` keystrokes `--interval` ms apart in the Studio tab; the Studio
- * autosaves a second after the first, every second while typing goes on, and once after the
- * last. Returns how long each keystroke took to show (its text, or a later keystroke's).
+ * An editor types `keys` keystrokes `interval` ms apart in the Studio tab; the Studio autosaves a
+ * second after the first, every second while typing goes on, and once after the last. Returns how
+ * long each keystroke took to show (its text, or a later keystroke's), and what the page's refresh
+ * requests did meanwhile.
  */
-async function burst(studio: Page, page: Page, scenario: string): Promise<Sample> {
+async function burst(
+  studio: Page,
+  page: Page,
+  scenario: string,
+  {keys, interval}: {keys: number; interval: number} = {keys: KEYS, interval: INTERVAL_MS},
+): Promise<Sample> {
   const b = ++burstCount
   const from = (await marks(page)).length
   const studioFrom = (await marks(studio)).length
@@ -352,7 +415,7 @@ async function burst(studio: Page, page: Page, scenario: string): Promise<Sample
   let latest = draft(b, 0)
   const save = () => void mock('/__e2e/mutate', {document: latest})
   const saver = setInterval(save, AUTOSAVE_MS)
-  for (let k = 1; k <= KEYS; k++) {
+  for (let k = 1; k <= keys; k++) {
     latest = draft(b, k)
     const at = await studio.evaluate((doc) => {
       const at = Date.now()
@@ -360,11 +423,11 @@ async function burst(studio: Page, page: Page, scenario: string): Promise<Sample
       return at
     }, latest)
     queued.push(at)
-    await sleep(Math.max(0, at + INTERVAL_MS - Date.now()))
+    await sleep(Math.max(0, at + interval - Date.now()))
   }
   clearInterval(saver)
   setTimeout(save, AUTOSAVE_MS)
-  const last = draft(b, KEYS).heading
+  const last = draft(b, keys).heading
   try {
     await page.locator('main h1', {hasText: last}).waitFor({timeout: TIMEOUT_MS})
   } catch (error) {
@@ -372,6 +435,16 @@ async function burst(studio: Page, page: Page, scenario: string): Promise<Sample
     console.error(JSON.stringify(await stats()))
     throw error
   }
+  // Every refresh request the burst started has answered (or was given up).
+  const outstanding = (list: Mark[]) => {
+    const ended = new Set(list.filter((m) => m.kind === 'refresh-end').map((m) => m.detail.id))
+    return list.filter((m) => m.kind === 'refresh' && !ended.has(m.detail.id)).length
+  }
+  await until(
+    async () => outstanding((await marks(page)).slice(from)) === 0,
+    TIMEOUT_MS,
+    'refreshes to finish',
+  ).catch(() => console.warn('refresh requests still running'))
   const all = (await marks(page)).slice(from)
   const studioMarks = (await marks(studio)).slice(studioFrom)
   const shownAt = (k: number) =>
@@ -390,6 +463,18 @@ async function burst(studio: Page, page: Page, scenario: string): Promise<Sample
   const published = event?.detail.events.at(-1)
   const refresh = all.find((mark) => mark.kind === 'refresh' && event && mark.at >= event.at)
   const sorted = [...latencies].sort((x, y) => x - y)
+  // Refresh requests from the first keystroke on, and how many overlapped.
+  const started = all.filter((m) => m.kind === 'refresh' && m.at >= first)
+  const ids = new Set(started.map((m) => m.detail.id))
+  const ends = all.filter((m) => m.kind === 'refresh-end' && ids.has(m.detail.id))
+  let open = 0
+  let concurrent = 0
+  for (const mark of all) {
+    if (mark.kind === 'refresh' && ids.has(mark.detail.id))
+      concurrent = Math.max(concurrent, ++open)
+    else if (mark.kind === 'refresh-end' && ids.has(mark.detail.id)) open--
+  }
+  const lastKey = queued.at(-1)!
   return {
     scenario,
     first: latencies[0],
@@ -402,6 +487,11 @@ async function burst(studio: Page, page: Page, scenario: string): Promise<Sample
     dom: event ? shown - (refresh?.at ?? event.at) : null,
     via: sent?.detail ?? 'none',
     source: published?.source ?? null,
+    settle: shownAt(keys) - lastKey,
+    idle: ends.length ? Math.max(...ends.map((m) => m.at)) - lastKey : null,
+    refreshes: started.length,
+    concurrent,
+    aborted: ends.filter((m) => m.detail.outcome === 'aborted').length,
   }
 }
 
@@ -452,6 +542,16 @@ async function main() {
   await context.addInitScript(instrument)
   await context.addInitScript({content: await transportBundle()})
   const page = await context.newPage()
+  if (Number(args.rtt)) {
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Network.enable')
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: Number(args.rtt),
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    })
+  }
   // Enter preview, and settle the server (first compiles, dependency optimisation).
   await page.goto(previewUrl(target!, '/'))
   await page.waitForURL(`${origin}/`)
@@ -522,7 +622,12 @@ async function main() {
         await sleep(1_000)
       }
       await sleep(THINK_MS)
-      const sample = await burst(studio, page, scenario)
+      const sample = await burst(
+        studio,
+        page,
+        scenario,
+        scenario === 'typing' ? TYPING : {keys: KEYS, interval: INTERVAL_MS},
+      )
       samples.push(sample)
       console.log(JSON.stringify(sample))
       // Let the autosaves and their Live events pass.
@@ -548,10 +653,16 @@ async function main() {
       tab: median(rows.map((r) => r.tab)),
       refresh: median(rows.map((r) => r.refresh)),
       dom: median(rows.map((r) => r.dom)),
+      settle: median(rows.map((r) => r.settle)),
+      idle: median(rows.map((r) => r.idle)),
+      refreshes: median(rows.map((r) => r.refreshes)),
+      concurrent: median(rows.map((r) => r.concurrent)),
+      aborted: median(rows.map((r) => r.aborted)),
       source: [...new Set(rows.map((r) => r.source))].join(','),
     }
   })
   console.table(summary)
+  console.log(`rtt ${args.rtt} ms, hub-rtt ${args['hub-rtt']} ms`)
   writeFileSync(
     `${here}results/${target!.name}-${args.mode}.json`,
     JSON.stringify({target: target!.name, args, summary, samples}, null, 2),

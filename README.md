@@ -192,6 +192,8 @@ The frame is transparent, so keep site chrome (headers, footers) out of this rou
 {@render children()}
 ```
 
+`refresh` runs one at a time: while an editor types, the changes that arrive during a refresh are picked up by one more, and the bar's perspective switch waits its turn too. So `refresh` should return a promise that settles once the new data is on the page, as `refreshAll` does. An `onLiveChange(change, refresh)` handler replaces the default refresh for live changes; call the `refresh` it is given to keep them one at a time.
+
 ### 6. Click-to-Edit Annotations
 
 ```svelte
@@ -243,12 +245,18 @@ export {PreviewHub, default} from 'sanity-plugin-visual-editor/cloudflare'
 
 The hub keeps a local copy of your dataset for instant updates. Large document types that preview pages rarely read can stay out of it, set as Worker vars (comma-separated):
 
-| Var                                 | Default                  | Effect                                                                                                                                                                                                                                         |
-| ----------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant` | Not bulk-loaded; a document is fetched only when a held result references it. `""` loads every type.                                                                                                                                           |
-| `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`         | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all.                                                                                                                                         |
-| `PREVIEW_HUB_PERSIST`               | on                       | Save the local copy to Durable Object storage so the hub restarts warm (below). `"off"` keeps it in memory only.                                                                                                                               |
-| `PREVIEW_HUB_MIRROR_MAX_BYTES`      | `16000000`               | Above this much mirrored JSON the hub stops holding a local copy and refetches from Sanity instead: updates take about a second and unsaved edits show once saved. `/api/preview/hub/stats` then shows `refetchOnly: true`. `"0"` is no limit. |
+| Var                                 | Default                                                     | Effect                                                                                                                                                  |
+| ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PREVIEW_HUB_ON_DEMAND_TYPES`       | `product,productVariant,sanity.imageAsset,sanity.fileAsset` | Not bulk-loaded; a document is fetched only when a held result references it (an `asset->` dereference, a product a page shows). `""` loads every type. |
+| `PREVIEW_HUB_LISTEN_EXCLUDED_TYPES` | `productVariant`                                            | Left out of the `/listen` stream (so also on demand). For types no preview reads. `""` listens to all.                                                  |
+| `PREVIEW_HUB_PERSIST`               | on                                                          | Save the local copy to Durable Object storage so the hub restarts warm (below). `"off"` keeps it in memory only.                                        |
+| `PREVIEW_HUB_MIRROR_MAX_BYTES`      | `16000000`                                                  | Above this much mirrored JSON the hub stops holding a local copy and runs refetch-only (below). `"0"` is no limit.                                      |
+
+Setting `PREVIEW_HUB_ON_DEMAND_TYPES` replaces the default list, so keep the default types in it unless you mean to load them.
+
+**Refetch-only.** When the bulk load goes over `PREVIEW_HUB_MIRROR_MAX_BYTES`, the hub keeps working without its copy: every change is refetched from Sanity, so updates take about a second, **unsaved edits show only once the Studio saves them**, and nothing is saved for restarts. It says so: an error in the hub's logs (`wrangler tail`), `refetchOnly: true` and the size reached in `/api/preview/hub/stats`, and a warning in the browser console of every preview tab. To fix it, find the types that take the room (`count(*[_type == $type])`, or an export's sizes per type) and add those preview pages don't scan to `PREVIEW_HUB_ON_DEMAND_TYPES`. Asset documents (`sanity.imageAsset`, which carries each image's metadata, palette and blurhash) are the usual culprit, and are on demand by default.
+
+**Raising the limit** trades memory for it. A Durable Object's isolate has 128 MB, shared with any other instance in it (each perspective in use, such as a release, is its own instance with its own copy), and parsed documents take several times their JSON size, plus the indexes, held results and unsaved edits. 16 MB of JSON leaves that room. Raise it in small steps and watch the hub's memory errors in its logs: a hub that runs out of memory is restarted by Cloudflare (tabs reconnect and refresh everything), and with persistence on, it loads the same oversized copy again. Prefer making types on demand.
 
 ```jsonc
 // wrangler.jsonc
@@ -497,7 +505,12 @@ export const getHomepage = createServerFn().handler(async () => {
   const data = hub ? await hub.query(QUERY) : await client.fetch(QUERY)
   return {data, preview: previewEnabled}
 })
+
+// In the route: the router's signal, so a dropped reload stops waiting for its answer.
+// loader: ({abortController}) => getHomepage({signal: abortController.signal}),
 ```
+
+A loader that reads several queries should start them together (`Promise.all`): the hub client sends reads made in the same moment as one request to the hub.
 
 ### 5. Root layout (`src/routes/__root.tsx`)
 
@@ -515,7 +528,8 @@ function RootLayout() {
       <VisualEditorHost
         enabled={preview}
         position="top"
-        refresh={() => router.invalidate()}
+        // `sync`: resolves once the loaders have rerun and their data is on the page.
+        refresh={() => router.invalidate({sync: true})}
         navigate={(href) => router.navigate({href})}
         path={path}
       />
@@ -523,6 +537,10 @@ function RootLayout() {
   )
 }
 ```
+
+**Why `invalidate({sync: true})`.** Live edits refresh one at a time: while a refresh runs, further changes wait, and one more refresh then picks them all up. For that the host needs to know when a refresh is done. Plain `router.invalidate()` resolves as soon as it has marked the routes stale, and routes that already have data reload in the background, so the host would start the next refresh at once. While an editor types, each new reload then makes the router drop the one before it: the page shows no keystroke until typing stops, and every dropped reload still runs on the server. With `sync: true` the promise resolves once the reloaded data is in.
+
+Pass the loader's `abortController.signal` to the server function (`getPage({data, signal})`, as in step 4), so a reload the router drops (the editor navigated away) stops waiting for its answer.
 
 Give the site's layout route an `errorComponent`, so a failing page renders under the root layout and the bar stays up.
 
@@ -746,11 +764,17 @@ The committed baselines are the ones CI renders (Chromium on `ubuntu-latest`): t
 
 ```bash
 # after the steps above (the root's npm ci and build, the example's npm ci, the suite's)
-cd e2e && node bench/first-edit.ts --target next --runs 5    # or --target sveltekit
+cd e2e && node bench/first-edit.ts --target next --runs 5    # or sveltekit, react-router, tanstack-start
 node bench/first-edit.ts --target sveltekit --assert           # fail if a first edit is slow
 ```
 
-It is not part of CI: each run builds the example and restarts the hub per scenario (a few minutes). `--assert` fails when a first edit's median is over three times the warm median plus 500 ms.
+The `typing` scenario is sustained typing on a warm hub (`--typing-keys`, default 20 keystrokes, `--typing-interval` ms apart, default 100). It reports when each keystroke showed, how long the page took to settle after the last one, how many refresh requests the tab made and how many ran at once. Locally everything answers in a few milliseconds, so nothing queues; `--rtt` and `--hub-rtt` add the round trips a deployment has (the browser to the site, and each of the site's reads from the hub's Durable Object, which is often in another location):
+
+```bash
+node bench/first-edit.ts --target tanstack-start --scenarios typing,warm --runs 3 --rtt 60 --hub-rtt 200
+```
+
+It runs every example (`sveltekit`, `next`, `react-router`, `tanstack-start`). It is not part of CI: each run builds the example and restarts the hub per scenario (a few minutes). `--assert` fails when a first edit's median is over three times the warm median plus 500 ms.
 
 To add an example to the suite, add its entry to `e2e/targets.ts` (dev server command, port, environment, its preview route, cookies and bar placement) and a line to the `e2e` job's matrix in `.github/workflows/ci.yml`.
 

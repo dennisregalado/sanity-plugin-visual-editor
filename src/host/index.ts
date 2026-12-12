@@ -26,6 +26,7 @@ import {
 } from '../core/protocol'
 import type {SanityNode} from '../core/sanity-node'
 import {mountClickToEdit} from './overlay'
+import {coalesceRefresh} from './refresh'
 import {
   subscribePreviewEvents,
   type PreviewChange,
@@ -36,7 +37,12 @@ import {
 export type PreviewBarHostOptions = {
   /** The bar's route. Default `/__visual-editor`. */
   basePath?: string
-  /** Reruns the page's data in place, no reload (SvelteKit `refreshAll`, Next.js `router.refresh`). */
+  /**
+   * Reruns the page's data in place, no reload: SvelteKit `refreshAll`, React Router
+   * `revalidator.revalidate()`, TanStack Router `router.invalidate({sync: true})`. Return a promise
+   * that settles once the new data is on the page: refreshes run one at a time (see
+   * {@link PreviewBarHost.refresh}), so one that settles early lets the next start too soon.
+   */
   refresh: () => unknown
   /** Client-side navigation to a root-relative href (SvelteKit `goto`, Next.js `router.push`). */
   navigate: (href: string) => unknown
@@ -51,6 +57,12 @@ export type PreviewBarHostOptions = {
 }
 
 export type PreviewBarHost = {
+  /**
+   * Rerun the page's data (the `refresh` option), one refresh at a time: called while one runs,
+   * it waits, and one more refresh then runs for every call made meanwhile. Resolves once a
+   * refresh that started after the call has settled. Live changes and the bar use it.
+   */
+  refresh(): Promise<void>
   /** Tell the bar the page changed (call after every client-side navigation). */
   setPath(path: string): void
   /** Tell the bar how the storefront is following the preview hub (toasts). */
@@ -85,6 +97,7 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   const BAR_HEIGHT = barHeight(position)
   let path = options.path ?? currentPath()
   let destroyed = false
+  const refresh = coalesceRefresh(() => options.refresh())
   /** Last hub transport status, resent when the bar signals `ready`. */
   let liveStatus: PreviewLiveStatus | null = null
   /** An overlay (menu, tooltip, dialog) is open: the whole frame shows and takes clicks. */
@@ -180,10 +193,10 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
       case 'sanity-visual-editor:navigate':
         void options.navigate(event.data.href)
         break
+      // `refreshed` once the page shows data read after this request (the bar's perspective
+      // switch waits for it).
       case 'sanity-visual-editor:refresh':
-        Promise.resolve()
-          .then(() => options.refresh())
-          .finally(() => post({type: 'sanity-visual-editor:refreshed'}))
+        void refresh().then(() => post({type: 'sanity-visual-editor:refreshed'}))
         break
     }
   }
@@ -209,6 +222,7 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
   }
 
   return {
+    refresh,
     setPath(next) {
       path = next
       // Before the bar's `ready` this posts into an empty frame and is dropped; `ready` resends it.
@@ -223,7 +237,7 @@ export function mountPreviewBarHost(options: PreviewBarHostOptions): PreviewBarH
 }
 
 export type PreviewBarFrameOptions = {
-  /** Reruns the page's data in place, no reload (SvelteKit `refreshAll`, Next.js `router.refresh`). */
+  /** Reruns the page's data in place, no reload; see {@link PreviewBarHostOptions.refresh}. */
   refresh: () => unknown
   /** Client-side navigation to a root-relative href (SvelteKit `goto`, Next.js `router.push`). */
   navigate: (href: string) => unknown
@@ -247,6 +261,7 @@ export type PreviewBarFrameOptions = {
 export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBarHost {
   let path = options.path ?? currentPath()
   let destroyed = false
+  const refresh = coalesceRefresh(() => options.refresh())
 
   function post(message: PreviewBarMessage) {
     window.parent.postMessage(message, window.location.origin)
@@ -263,9 +278,9 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
         void options.navigate(event.data.href)
         break
       case 'sanity-visual-editor:refresh':
-        Promise.resolve()
-          .then(() => options.refresh())
-          .finally(() => post({type: 'sanity-visual-editor:refreshed'}))
+        void refresh().then(() => {
+          if (!destroyed) post({type: 'sanity-visual-editor:refreshed'})
+        })
         break
       case 'sanity-visual-editor:inspector':
         clickToEdit?.setActive(event.data.active)
@@ -301,6 +316,7 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
   post({type: 'sanity-visual-editor:frame-path', path})
 
   return {
+    refresh,
     setPath(next) {
       path = next
       if (!destroyed) post({type: 'sanity-visual-editor:frame-path', path})
@@ -323,8 +339,12 @@ export type ConnectVisualEditorOptions = PreviewBarHostOptions &
     enabled: boolean
     /** Set `false` to skip subscribing to realtime preview hub events. Default `true`. */
     live?: boolean
-    /** Called when realtime hub events arrive; defaults to calling `refresh()`. */
-    onLiveChange?: (change: PreviewChange) => void
+    /**
+     * Called with each batch of realtime hub changes in place of a refresh. Default: the host's
+     * {@link PreviewBarHost.refresh}, one at a time. A handler that refreshes should call the
+     * `refresh` it is given (that one) rather than the router directly, to keep it so.
+     */
+    onLiveChange?: (change: PreviewChange, refresh: () => Promise<void>) => void
   }
 
 /**
@@ -347,15 +367,15 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).has(STUDIO_PREVIEW_PARAM)
   if (!enabled || studioPreview || (!isTopWindow() && !frame)) {
-    return {setPath() {}, setLiveStatus() {}, destroy() {}}
+    return {refresh: async () => {}, setPath() {}, setLiveStatus() {}, destroy() {}}
   }
   const host = frame ? mountPreviewBarFrame(hostOptions) : mountPreviewBarHost(hostOptions)
   const stopLive =
     live !== false
       ? subscribePreviewEvents(
           (change) => {
-            if (onLiveChange) onLiveChange(change)
-            else void hostOptions.refresh()
+            if (onLiveChange) onLiveChange(change, host.refresh)
+            else void host.refresh()
           },
           {
             socketPath,
@@ -368,6 +388,7 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
         )
       : undefined
   return {
+    refresh: () => host.refresh(),
     setPath(next) {
       host.setPath(next)
     },
@@ -382,6 +403,7 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
 }
 
 export {isPreviewBarFrame, STUDIO_PREVIEW_PARAM} from '../core/protocol'
+export {coalesceRefresh, REFRESH_TIMEOUT_MS, type CoalesceRefreshOptions} from './refresh'
 export {
   findSanityTarget,
   mountClickToEdit,

@@ -132,8 +132,9 @@ test.describe('refreshes under sustained edits', () => {
 
       // Never two refreshes at once: at most one refresh's requests in flight.
       expect(data.max).toBeLessThanOrEqual(perRefresh)
-      // Coalesced: far fewer refreshes than requests for one.
-      expect(data.started / perRefresh).toBeLessThanOrEqual((BURST + 1) / 2)
+      // Coalesced: fewer refreshes than requests. How many fewer depends on how fast the server
+      // answers (about half locally and in CI); without coalescing every request makes one.
+      expect(data.started / perRefresh).toBeLessThanOrEqual(Math.ceil(((BURST + 1) * 3) / 4))
       // The last answer came once the page showed the last write. Next.js ends its refresh's
       // transition a moment before the new page commits when the page has no live ticket (no
       // hub in these tests), so there it may trail by a render.

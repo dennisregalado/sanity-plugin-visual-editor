@@ -5,7 +5,7 @@ import {getHomepage} from '../../lib/sanity.functions'
 
 export const Route = createFileRoute('/_site/')({
   // Reads drafts, in the bar's perspective, while preview is on.
-  loader: () => getHomepage(),
+  loader: ({abortController}) => getHomepage({signal: abortController.signal}),
   component: Home,
 })
 

@@ -85,6 +85,11 @@ interface EventsMessage {
   events: PreviewInvalidation[]
   /** The tab's cursor is unknown here: refresh everything. */
   reset?: boolean
+  /**
+   * `refetch-only`: the dataset is over `PREVIEW_HUB_MIRROR_MAX_BYTES`, so unsaved Studio edits
+   * show only once saved. On every message while it lasts; the tab warns in its console.
+   */
+  notice?: 'refetch-only'
 }
 
 /** Payload of each invalidation event sent to tabs. */
@@ -146,6 +151,8 @@ const MAX_PUSH_BYTES = 256_000
 /** Remote query labels kept per held query, and the longest accepted. */
 const MAX_LABELS_PER_QUERY = 32
 const MAX_LABEL_LENGTH = 2_000
+/** Reads one `POST /queries` may carry (the storefront client sends at most 50). */
+const MAX_BATCH_READS = 100
 /**
  * Pushed results in one message, in total; past this, further keys go without their result and
  * the tab refetches them. A Live `restart` or a long catch-up can name hundreds of keys.
@@ -355,6 +362,16 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
   /** Changes on every instance start, so a `Last-Event-ID` from before a restart is recognised. */
   #epoch = crypto.randomUUID().slice(0, 8)
   #seq = 0
+  #warnedRefetchOnly = false
+
+  get #cursor(): string {
+    return `${this.#epoch}:${this.#seq}`
+  }
+
+  /** A message for tabs, with the hub's notice while it has one. */
+  #message(message: EventsMessage): EventsMessage {
+    return this.#refetchOnly ? {...message, notice: 'refetch-only'} : message
+  }
   #log: {seq: number; chunk: PreviewInvalidation}[] = []
 
   /** The instance name is `<perspective>|<deployed version id>`; see the default export. */
@@ -421,6 +438,8 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
    * - `POST /query` `{ query, params, label? }` → `{ result }`. `label` names the storefront's
    *   remote query reading it; events for the query carry it back. The storefront uses this rather than the
    *   `query()` RPC method because Vite dev's platform proxy cannot carry Durable Object RPC.
+   * - `POST /queries` `{ queries: [{ query, params, label? }] }` → `{ results: [{ result } |
+   *   { error }] }`, in order: reads a page loader starts together, in one round trip.
    * - `GET /socket` (WebSocket upgrade) → invalidation events, pushed as they happen.
    * - `GET /events` → the same events by long poll, for tabs without a WebSocket.
    * - `GET /stats` → entry counts by local state and timings, for debugging.
@@ -436,6 +455,28 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       }
       const name = typeof label === 'string' && label.length <= MAX_LABEL_LENGTH ? label : undefined
       return Response.json({result: await this.query(query, params ?? {}, name)})
+    }
+    if (url.pathname === '/queries' && request.method === 'POST') {
+      const {queries} = (await request.json()) as {
+        queries?: {query: string; params?: QueryParams; label?: unknown}[]
+      }
+      if (!Array.isArray(queries) || queries.length > MAX_BATCH_READS) {
+        return new Response('Bad request', {status: 400})
+      }
+      const settled = await Promise.allSettled(
+        queries.map(({query, params, label}) =>
+          this.query(
+            query,
+            params ?? {},
+            typeof label === 'string' && label.length <= MAX_LABEL_LENGTH ? label : undefined,
+          ),
+        ),
+      )
+      return Response.json({
+        results: settled.map((read) =>
+          read.status === 'fulfilled' ? {result: read.value} : {error: String(read.reason)},
+        ),
+      })
     }
     if (url.pathname === '/stats') {
       const local: Record<LocalState, number> = {unknown: 0, ok: 0, off: 0}
@@ -581,7 +622,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
     if (!edits) {
       const missed = this.#since(new URL(request.url).searchParams.get('after'))
       const message = missed ? this.#withPayloads(missed) : null
-      server.send(JSON.stringify(message ?? {cursor: `${this.#epoch}:${this.#seq}`, events: []}))
+      server.send(JSON.stringify(this.#message(message ?? {cursor: this.#cursor, events: []})))
     }
     return new Response(null, {status: 101, webSocket: client} as ResponseInit)
   }
@@ -628,7 +669,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
       const deadline = Date.now() + POLL_TIMEOUT_MS
       while (!request.signal?.aborted) {
         const message = this.#since(after)
-        if (message) return json(this.#withPayloads(message))
+        if (message) return json(this.#message(this.#withPayloads(message)))
         const left = deadline - Date.now()
         if (left <= 0) break
         await new Promise<void>((resolve) => {
@@ -642,7 +683,7 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
           request.signal?.addEventListener('abort', wake, {once: true})
         })
       }
-      return json({cursor: after, events: []})
+      return json(this.#message({cursor: after ?? this.#cursor, events: []}))
     } finally {
       this.#polling--
       this.#touch()
@@ -765,9 +806,25 @@ export class PreviewHub extends DurableObject<PreviewHubEnv> {
    * The load is tried again when the hub next starts after going idle.
    */
   #goRefetchOnly(error: MirrorBudgetError) {
-    if (this.#listener && !this.#listener.signal.aborted) {
-      console.warn('[preview-hub] mirror over budget; refetch only', error.message)
-      this.#listener.abort()
+    this.#listener?.abort()
+    if (!this.#warnedRefetchOnly) {
+      this.#warnedRefetchOnly = true
+      // Loud: everything still works, slower, so nothing else would tell anyone.
+      console.error(
+        `[preview-hub] The dataset is over PREVIEW_HUB_MIRROR_MAX_BYTES (${error.message}). ` +
+          'This hub runs refetch-only: unsaved Studio edits show only once saved, updates take ' +
+          'about a second, and nothing is saved for restarts. Add the largest document types to ' +
+          'PREVIEW_HUB_ON_DEMAND_TYPES, or raise PREVIEW_HUB_MIRROR_MAX_BYTES (see the README).',
+      )
+    }
+    // Tell the tabs following this hub (they warn in the console).
+    const notice = JSON.stringify(this.#message({cursor: this.#cursor, events: []}))
+    for (const socket of this.#sockets) {
+      try {
+        socket.send(notice)
+      } catch {
+        // Closed meanwhile.
+      }
     }
     this.#mirrorBytes = error.bytes
     this.#verifyPending.clear()

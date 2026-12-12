@@ -19,8 +19,11 @@ export type VisualEditorProps = {
   position?: PreviewBarPosition
   /** Set `false` to skip live updates from the preview hub. */
   live?: boolean
-  /** Called with each live change; defaults to revalidating every loader on the page. */
-  onLiveChange?: (change: PreviewChange) => void
+  /**
+   * Called with each live change; defaults to revalidating every loader on the page, one
+   * revalidation at a time. `refresh` is that revalidation.
+   */
+  onLiveChange?: (change: PreviewChange, refresh: () => Promise<void>) => void
 }
 
 /**
@@ -35,7 +38,8 @@ export function VisualEditor(props: VisualEditorProps) {
   return (
     <VisualEditorHost
       {...props}
-      // Loaders rerun with the new perspective cookie; component state stays.
+      // Loaders rerun with the new perspective cookie; component state stays. Resolves once the
+      // new loader data is in, so the host runs one revalidation at a time.
       refresh={() => revalidator.revalidate()}
       navigate={(href) => navigate(href)}
       path={location.pathname + location.search}

@@ -21,7 +21,7 @@ export const Route = createRootRoute({
   }),
   // `preview`: whether this request is in preview mode. Reruns with every navigation and refresh,
   // so the bar goes when the bar's Exit turns preview off.
-  loader: () => getPreview(),
+  loader: ({abortController}) => getPreview({signal: abortController.signal}),
   shellComponent: RootDocument,
   component: RootLayout,
 })
@@ -52,7 +52,9 @@ function RootLayout() {
         enabled={preview}
         position="top"
         // Reruns the loaders (the bar's perspective and the hub's changes reach the page) in place.
-        refresh={() => router.invalidate()}
+        // `sync`: resolves once the reloaded data is on the page, so live edits refresh one at a
+        // time instead of each new reload dropping the one before it.
+        refresh={() => router.invalidate({sync: true})}
         navigate={(href) => router.navigate({href})}
         path={path}
       />

@@ -35,12 +35,29 @@ describe('Mirror document types', () => {
     {_id: 'f1', _type: 'formSubmission', email: 'a@example.com'},
   ]
 
-  test('defaults keep products on demand and variants off /listen', async () => {
+  test('defaults keep products and assets on demand and variants off /listen', async () => {
     const {mirror, queries} = mirrorOver(docs)
     await mirror.ready()
-    expect(queries[0]).toBe('*[!(_type in ["product","productVariant"]) && !(_id in path("_.**"))]')
+    expect(queries[0]).toBe(
+      '*[!(_type in ["product","productVariant","sanity.imageAsset","sanity.fileAsset"]) && !(_id in path("_.**"))]',
+    )
     expect(mirror.listenQuery).toBe('*[!(_type in ["productVariant"]) && !(_id in path("_.**"))]')
     expect(await mirror.evaluate('*[]._id', {}, 'drafts')).toEqual(['home', 'f1'])
+  })
+
+  test('an image asset is fetched when a page dereferences it, not bulk-loaded', async () => {
+    const withAssets: Doc[] = [
+      {_id: 'hero', _type: 'page', image: {asset: {_ref: 'image-a-1x1-png', _type: 'reference'}}},
+      {_id: 'image-a-1x1-png', _type: 'sanity.imageAsset', url: 'https://cdn/a.png'},
+      {_id: 'image-b-1x1-png', _type: 'sanity.imageAsset', url: 'https://cdn/b.png'},
+    ]
+    const {mirror, queries} = mirrorOver(withAssets)
+    await mirror.ready()
+    expect(await mirror.evaluate('*[]._id', {}, 'drafts')).toEqual(['hero'])
+    expect(
+      await mirror.evaluate('*[_id == "hero"][0]{"url": image.asset->url}', {}, 'drafts'),
+    ).toEqual({url: 'https://cdn/a.png'})
+    expect(queries.slice(1)).toEqual(['*[_id in $ids]'])
   })
 
   test('configured types replace the defaults', async () => {

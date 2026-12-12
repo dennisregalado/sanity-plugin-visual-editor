@@ -4,7 +4,9 @@ import {createSanityAttr} from 'sanity-plugin-visual-editor'
 import {getPage} from '../../../lib/sanity.functions'
 
 export const Route = createFileRoute('/_site/pages/$slug')({
-  loader: ({params}) => getPage({data: params.slug}),
+  // The router's signal: a reload it drops stops waiting for its answer.
+  loader: ({params, abortController}) =>
+    getPage({data: params.slug, signal: abortController.signal}),
   component: PageRoute,
 })
 

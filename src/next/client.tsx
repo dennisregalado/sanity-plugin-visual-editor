@@ -19,7 +19,6 @@ import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
 import type {LiveTicket} from './index'
 import {ticketExpires, ticketHub, TICKET_RENEW_MS} from './live-ticket'
-import {createRefreshQueue, type RefreshQueue} from './refresh-queue'
 
 /**
  * Mounts the bar's frame in the top window while draft mode is on. In the Studio's Visual Editor
@@ -28,33 +27,45 @@ import {createRefreshQueue, type RefreshQueue} from './refresh-queue'
  *
  * With `live` (`await visualEditor.live()`), it follows the realtime preview hub and calls
  * `router.refresh()` when a result the page read changes: the Server Components run again and
- * read the new result from the hub. One refresh at a time (`createRefreshQueue`); changes that
- * arrive meanwhile are picked up by one more. Each reconnect sends the ticket the page last
- * rendered, and a tab idle for nearly a ticket's lifetime refreshes for a new one.
+ * read the new result from the hub. One refresh at a time (the host's `refresh`), for live changes
+ * and the bar's perspective switches alike; changes that arrive meanwhile are picked up by one
+ * more. Each reconnect sends the ticket the page last rendered, and a tab idle for nearly a
+ * ticket's lifetime refreshes for a new one.
  */
 export function PreviewBarHost({basePath, live}: {basePath?: string; live?: LiveTicket | null}) {
   const router = useRouter()
   const pathname = usePathname()
   const [host, setHost] = useState<Host | null>(null)
   const [refreshing, startRefresh] = useTransition()
-  // The queue outlives renders; it always refreshes with the current router.
+  // The refresh outlives renders; it always refreshes with the current router.
   const routerRef = useRef(router)
   routerRef.current = router
-  const queue = useRef<RefreshQueue | null>(null)
-  queue.current ??= createRefreshQueue(() => startRefresh(() => routerRef.current.refresh()))
-  const refresh = queue.current.request
+  /** Refreshes waiting for the refreshed page to commit. */
+  const waiting = useRef(new Set<() => void>())
+  const settle = () => {
+    for (const done of waiting.current) done()
+    waiting.current.clear()
+  }
+  /** `router.refresh()`, settling once the refreshed page has committed (see below). */
+  const runRefresh = useRef(
+    () =>
+      new Promise<void>((resolve) => {
+        waiting.current.add(resolve)
+        startRefresh(() => routerRef.current.refresh())
+      }),
+  ).current
 
-  // A refreshed page has committed when the server's render stamp changes: run the refresh that
-  // waited, if any. (The transition alone isn't enough: Next ends it before the new page
-  // arrives.) Without a stamp (an older server), fall back to the transition.
+  // A refreshed page has committed when the server's render stamp changes. (The transition alone
+  // isn't enough: Next ends it before the new page arrives.) Without a stamp (an older server),
+  // fall back to the transition.
   const rendered = live?.rendered
   useEffect(() => {
-    if (rendered) queue.current?.settled()
+    if (rendered) settle()
   }, [rendered])
   useEffect(() => {
-    if (!rendered && !refreshing) queue.current?.settled()
+    if (!rendered && !refreshing) settle()
   }, [rendered, refreshing])
-  useEffect(() => () => queue.current?.dispose(), [])
+  useEffect(() => settle, [])
 
   // The ticket changes hourly (and with the perspective); the socket only moves with its hub.
   const hub = ticketHub(live?.ticket)
@@ -67,7 +78,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
     let stop: (() => void) | undefined
     import('../host').then(({subscribePreviewEvents}) => {
       if (cancelled) return
-      stop = subscribePreviewEvents(refresh, {
+      stop = subscribePreviewEvents(() => void host.refresh(), {
         // Read at every connect and poll: a reconnect sends the ticket the page last rendered.
         params: (): Record<string, string> => (ticket.current ? {ticket: ticket.current} : {}),
         onStatus: (status) => host.setLiveStatus(status),
@@ -77,16 +88,19 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       cancelled = true
       stop?.()
     }
-  }, [host, hub, refresh])
+  }, [host, hub])
 
   // Every refresh renders a new ticket, but a tab nobody edits for longer than a ticket lasts
   // (12 hours) would reconnect with an expired one: refresh the page shortly before then.
   const expires = ticketExpires(live?.ticket)
   useEffect(() => {
     if (!host || !hub || !expires) return
-    const renew = setTimeout(refresh, Math.max(0, expires - TICKET_RENEW_MS - Date.now()))
+    const renew = setTimeout(
+      () => void host.refresh(),
+      Math.max(0, expires - TICKET_RENEW_MS - Date.now()),
+    )
     return () => clearTimeout(renew)
-  }, [host, hub, expires, refresh])
+  }, [host, hub, expires])
 
   useEffect(() => {
     const frame = isPreviewBarFrame()
@@ -97,7 +111,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       if (cancelled) return
       const options = {
         // Server components rerun with the new perspective cookie; client state stays.
-        refresh: () => router.refresh(),
+        refresh: runRefresh,
         navigate: (href: string) => router.push(href),
       }
       mounted = frame ? mountPreviewBarFrame(options) : mountPreviewBarHost({...options, basePath})
@@ -108,7 +122,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       mounted?.destroy()
       setHost(null)
     }
-  }, [basePath, router])
+  }, [basePath, router, runRefresh])
 
   // Keep the bar's path current after client-side navigation.
   useEffect(() => {

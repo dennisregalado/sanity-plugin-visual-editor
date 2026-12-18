@@ -26,6 +26,7 @@ import type {VisualEditorTool, VisualEditorToolOptions} from './VisualEditorTool
 export type {LiveEditOptions, VisualEditorToolOptions}
 export type VisualEditorOptions = VisualEditorToolOptions
 export {liveEditPlugin}
+export {useVisualEditorNavigate, type VisualEditorNavigate} from './navigate'
 export type {VisualEditorLocations} from './locations'
 export type {
   DocumentLocation,

@@ -10,7 +10,8 @@
  *
  * The pane router here is a small stack: reference links open the referenced document in the pane,
  * and the header's close button (the router's `BackLink`) goes back, closing the panel from the
- * page's document.
+ * page's document. Each stack entry is a pane group in `routerPanesState`, as in the Structure
+ * tool, and `replaceCurrent` swaps the shown entry (`onReplace`).
  */
 import {type StudioPath, toUrlPath} from '../core/sanity-node'
 import {
@@ -51,6 +52,17 @@ export type StructureModule = {
   PaneLayout: ComponentType<{style?: CSSProperties; children?: ReactNode}>
   PaneRouterContext: Context<unknown>
   StructureToolProvider: ComponentType<{children?: ReactNode}>
+}
+
+/** `replaceCurrent`'s argument: the document to show instead, its type looked up if missing. */
+export type ReplaceRequest = {id: string; type?: string; params?: PaneParams}
+
+/** A Structure router pane: one per stack entry, each in a group of its own. */
+type RouterPane = {id: string; params: PaneParams}
+
+/** The Structure tool's `routerPanesState` for the stack: `[[{id, params}], …]`, bottom first. */
+export function routerPanesFor(stack: PanelEntry[]): RouterPane[][] {
+  return stack.map((item) => [{id: item.id, params: item.params}])
 }
 
 type LinkProps = {children?: ReactNode; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void}
@@ -149,18 +161,25 @@ function queryString(params: PaneParams) {
 function PaneRouter({
   structure,
   entry,
+  depth,
+  routerPanesState,
   onParams,
   onOpen,
   onBack,
+  onReplace,
   onIntent,
   children,
 }: {
   structure: StructureModule
   entry: PanelEntry
+  /** The entry's place in the stack: its pane group. */
+  depth: number
+  routerPanesState: RouterPane[][]
   onIntent: IntentHandler
   onParams: (params: PaneParams) => void
   onOpen: (entry: PanelEntry) => void
   onBack: () => void
+  onReplace: (request: ReplaceRequest) => void
   children: ReactNode
 }) {
   // Links are components: keep their identity stable across renders, or every link remounts.
@@ -186,15 +205,16 @@ function PaneRouter({
 
   const value = useMemo(
     () => ({
-      // Presentation's values: the pane is the first (and only) one in its group.
+      // Presentation's values, except the group: each stack entry is a group of one, as the
+      // Structure tool's panes are, so `routerPanesState[groupIndex][siblingIndex]` is this pane.
       index: 0,
-      groupIndex: 0,
+      groupIndex: depth,
       siblingIndex: 0,
       payload: {},
       params: entry.params,
       hasGroupSiblings: false,
       groupLength: 1,
-      routerPanesState: [],
+      routerPanesState,
       ...components,
       handleEditReference: (options: {
         id: string
@@ -208,7 +228,7 @@ function PaneRouter({
           template: options.template.id,
           templateParameters: options.template.params,
         }),
-      replaceCurrent: noop('replaceCurrent'),
+      replaceCurrent: (request: ReplaceRequest) => onReplace(request),
       closeCurrent: onBack,
       closeCurrentAndAfter: onBack,
       duplicateCurrent: noop('duplicateCurrent'),
@@ -218,7 +238,17 @@ function PaneRouter({
       navigateIntent: (name: string, params: Record<string, string>) => onIntent(name, params),
       createPathWithParams: (params: PaneParams) => queryString({...entry.params, ...params}),
     }),
-    [components, entry.params, onBack, onOpen, onParams, onIntent],
+    [
+      components,
+      entry.params,
+      depth,
+      routerPanesState,
+      onBack,
+      onOpen,
+      onParams,
+      onReplace,
+      onIntent,
+    ],
   )
 
   const {PaneRouterContext} = structure
@@ -229,6 +259,7 @@ export function DocumentPanel({
   structure,
   stack,
   onChange,
+  onReplace,
   onIntent,
   onFocusPath,
   fallback,
@@ -237,6 +268,11 @@ export function DocumentPanel({
   /** Bottom first: the page's document, then any references opened from it. */
   stack: PanelEntry[]
   onChange: (stack: PanelEntry[]) => void
+  /**
+   * `replaceCurrent` from the pane at `index` in the stack (a plugin swapping the open document).
+   * Without it, the entry is replaced in place when the request names a type.
+   */
+  onReplace?: (index: number, request: ReplaceRequest) => void
   /** Intents the pane can't show itself (other tools, documents without a type). */
   onIntent: IntentHandler
   /**
@@ -277,6 +313,22 @@ export function DocumentPanel({
   )
   const onOpen = useCallback((next: PanelEntry) => onChange([...stack, next]), [stack, onChange])
   const onBack = useCallback(() => onChange(stack.slice(0, -1)), [stack, onChange])
+  const handleReplace = useCallback(
+    (request: ReplaceRequest) => {
+      if (onReplace) {
+        onReplace(depth, request)
+        return
+      }
+      if (!request.type) {
+        console.warn('sanity-visual-editor: replaceCurrent needs a document type here')
+        return
+      }
+      const next = {id: request.id, type: request.type, params: request.params ?? {}}
+      onChange(stack.map((item, index) => (index === depth ? next : item)))
+    },
+    [stack, depth, onChange, onReplace],
+  )
+  const routerPanesState = useMemo(() => routerPanesFor(stack), [stack])
 
   useKeepFocusedFieldInView(entry?.params.path, `${depth}:${entry?.id}`)
 
@@ -304,9 +356,12 @@ export function DocumentPanel({
         <PaneRouter
           structure={structure}
           entry={entry}
+          depth={depth}
+          routerPanesState={routerPanesState}
           onParams={onParams}
           onOpen={onOpen}
           onBack={onBack}
+          onReplace={handleReplace}
           onIntent={onIntent}
         >
           <Suspense fallback={fallback}>

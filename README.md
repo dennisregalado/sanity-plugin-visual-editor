@@ -68,6 +68,22 @@ export default defineConfig({
 })
 ```
 
+#### Plugins in the document pane
+
+The Visual Editor's document pane is the Studio's own, with a pane router that supports `usePaneRouter().replaceCurrent({id, type?, params?})`, so plugins that swap the open document (a document language picker registered with `document.unstable_languageFilter`, for example) work as in the Structure tool:
+
+- On the page's document (the one `resolve.mainDocuments` gives for the page), the preview goes to the new document's first page from `resolve.locations`, and the pane follows the page to the new document. A document without a location is swapped in place, and the preview stays.
+- On any other document (a reference opened on top, a document opened from the bar), the pane swaps it in place.
+
+`routerPanesState` has the Structure tool's shape, one group per document in the pane (`[[{id, params}], …]`), with `groupIndex` and `siblingIndex` pointing at the shown one. To move the preview from a component in the tool, use `useVisualEditorNavigate()` (`null` outside the tool), as Presentation's `usePresentationNavigate`:
+
+```tsx
+import {useVisualEditorNavigate} from 'sanity-plugin-visual-editor/studio'
+
+const navigate = useVisualEditorNavigate()
+navigate?.('/fr/about') // the preview, `?preview=` and the pane follow
+```
+
 ### 2. Server Config (`src/lib/server/visual-editor.ts`)
 
 ```ts

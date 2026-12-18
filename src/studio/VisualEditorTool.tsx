@@ -29,7 +29,17 @@ import {
   useRef,
   useState,
 } from 'react'
-import {type Tool, useClient, useCurrentUser, usePerspective, useSchema, useWorkspace} from 'sanity'
+import {
+  type ObjectSchemaType,
+  type Tool,
+  useClient,
+  useCurrentUser,
+  useDocumentPreviewStore,
+  useDocumentStore,
+  usePerspective,
+  useSchema,
+  useWorkspace,
+} from 'sanity'
 import {
   DocumentPane,
   StructureToolProvider,
@@ -37,13 +47,20 @@ import {
 import {PaneRouterContext, PresentationDocumentContext} from 'sanity/_singletons'
 import {useRouter} from 'sanity/router'
 import {PaneLayout} from 'sanity/structure'
-import {DocumentPanel, type PanelEntry, type StructureModule} from '../bar/DocumentPanel'
+import {
+  DocumentPanel,
+  type PanelEntry,
+  type ReplaceRequest,
+  type StructureModule,
+} from '../bar/DocumentPanel'
 import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
 import {studioModule} from '../bar/studio-module'
 import type {MoreMenuOptions} from '../bar/shell'
 import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
-import type {VisualEditorLocations} from './locations'
+import {firstDocumentLocation, type VisualEditorLocations} from './locations'
+import {VisualEditorNavigateContext} from './navigate'
+import {previewPath, replacePaneEntry} from './replace-current'
 import {PaneResizer} from '../bar/StudioLayer'
 import {applyEdit, PANEL_WIDTH, panelLayout, readNumber, store} from '../bar/pane-state'
 import {clientDocumentFetcher, createNodeDescriber, type LabelSchema} from '../core/node-labels'
@@ -130,6 +147,29 @@ function sameSelection(a: PreviewBarSelection, b: PreviewBarSelection) {
 
 function publishedId(id: string) {
   return id.replace(/^drafts\./, '').replace(/^versions\.[^.]+\./, '')
+}
+
+type Observable<T> = {
+  subscribe: (observer: {next: (value: T) => void; error: (error: unknown) => void}) => {
+    unsubscribe: () => void
+  }
+}
+
+/** An observable's first value (rxjs's `firstValueFrom`, without depending on rxjs). */
+function firstValue<T>(source: Observable<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let done = false
+    const subscription = source.subscribe({
+      next(value) {
+        if (done) return
+        done = true
+        resolve(value)
+        queueMicrotask(() => subscription.unsubscribe())
+      },
+      error: reject,
+    })
+    if (done) subscription.unsubscribe()
+  })
 }
 
 // The pulse moves between the Studio's two (opaque) skeleton colours rather than fading the bone:
@@ -479,6 +519,8 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // The pane: open with the page's document by default; closing it is remembered until Edit.
   const [stack, setStack] = useState<PanelEntry[]>([])
   const [paneWanted, setPaneWanted] = useState(true)
+  /** `replaceCurrent`'s entry for the page's document, once the preview reaches its page. */
+  const pendingPageEntry = useRef<PanelEntry | null>(null)
 
   // The bar's host, in process: its messages go to `handleBarMessage`, the tool's to its listeners.
   const barListeners = useRef(new Set<(message: PreviewBarMessage) => void>())
@@ -591,10 +633,14 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   }, [documentPath, barPath, mainDocuments, client, stackKey])
 
   // The pane follows the page while it's wanted.
+  // A page reached through `replaceCurrent` opens its document with the params asked for.
   useEffect(() => {
     if (!paneWanted) return
+    const pending = pendingPageEntry.current
+    pendingPageEntry.current = null
     setStack((current) => {
       if (!mainDocument) return []
+      if (pending?.id === mainDocument.id) return [{...pending, type: mainDocument.type}]
       return current[0]?.id === mainDocument.id
         ? current
         : [{id: mainDocument.id, type: mainDocument.type, params: {}}]
@@ -662,6 +708,82 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     }
     routerRef.current.navigateIntent(name, params)
   }, [])
+
+  /** The Studio's `?preview=` follows the page, as Presentation's does. */
+  const syncPreviewParam = useCallback((pagePath: string) => {
+    const {state, navigate} = routerRef.current
+    const params = ((state._searchParams as [string, string][] | undefined) ?? []).filter(
+      ([key]) => key !== 'preview',
+    )
+    navigate({...state, _searchParams: [...params, ['preview', pagePath]]} as never, {
+      replace: true,
+    })
+  }, [])
+
+  /**
+   * Moves the preview to a page from outside it (`useVisualEditorNavigate`, `replaceCurrent`): the
+   * framed site navigates with its own router (the message the bar's search sends), and reports the
+   * page back as it does for any navigation. Before the site connects, it goes there once it does.
+   */
+  const pendingNavigation = useRef<string | null>(null)
+  const navigatePreview = useCallback(
+    (target: string) => {
+      const next = sameOriginPath(target)
+      if (!next) {
+        console.warn(`sanity-visual-editor: can't preview "${target}": not a path on the site`)
+        return
+      }
+      syncPreviewParam(next)
+      if (pathRef.current === null) {
+        pendingNavigation.current = next
+        return
+      }
+      if (next !== pathRef.current) postToSite({type: 'sanity-visual-editor:navigate', href: next})
+    },
+    [syncPreviewParam, postToSite],
+  )
+
+  // `replaceCurrent` from the pane: the page's document moves the preview to the new document's
+  // page (the pane follows); anything else is swapped in place.
+  const documentStore = useDocumentStore()
+  const previewStore = useDocumentPreviewStore()
+  const locationResolvers = options.resolve?.locations
+  const perspectiveStackRef = useRef(perspectiveStack)
+  perspectiveStackRef.current = perspectiveStack
+  const replaceEntry = useCallback(
+    (index: number, request: ReplaceRequest) => {
+      void replacePaneEntry(index, request, {
+        getState: () => ({
+          stack: latest.current.stack,
+          mainDocumentId: latest.current.mainDocument?.id ?? null,
+          path: latest.current.path,
+        }),
+        resolveType: (id) => firstValue(documentStore.resolveTypeForDocument(id)),
+        resolveLocation: async (id, type) => {
+          const schemaType = schema.get(type)
+          if (!locationResolvers || !schemaType) return null
+          const location = await firstDocumentLocation({
+            id,
+            version: undefined,
+            schemaType: schemaType as ObjectSchemaType,
+            resolvers: locationResolvers,
+            documentStore,
+            previewStore,
+            perspectiveStack: perspectiveStackRef.current,
+          })
+          return location ? previewPath(location.href, origin) : null
+        },
+        navigatePreview: (pagePath, entry) => {
+          pendingPageEntry.current = entry
+          navigatePreview(pagePath)
+        },
+        setStack,
+      }).catch((error: unknown) =>
+        console.warn('sanity-visual-editor: replaceCurrent failed', error),
+      )
+    },
+    [documentStore, previewStore, schema, locationResolvers, origin, navigatePreview],
+  )
 
   // Messages from the bar (in process) and the framed site (`postMessage`).
   /** The bar's inspector, resent to the framed page after each load. */
@@ -781,14 +903,15 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
           // A new page in the frame starts with click-to-edit off.
           postToSite({type: 'sanity-visual-editor:inspector', active: inspectorRef.current})
           postToBar({type: 'sanity-visual-editor:path', path: message.path})
+          // A page asked for before the site connected.
+          const pending = pendingNavigation.current
+          pendingNavigation.current = null
+          if (pending && pending !== message.path) {
+            postToSite({type: 'sanity-visual-editor:navigate', href: pending})
+            break
+          }
           // The Studio's URL follows the page, as Presentation's `?preview=` does.
-          const {state, navigate} = routerRef.current
-          const params = ((state._searchParams as [string, string][] | undefined) ?? []).filter(
-            ([key]) => key !== 'preview',
-          )
-          navigate({...state, _searchParams: [...params, ['preview', message.path]]} as never, {
-            replace: true,
-          })
+          syncPreviewParam(message.path)
           break
         }
         case 'sanity-visual-editor:refreshed':
@@ -825,7 +948,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [origin, postToBar, postToSite])
+  }, [origin, postToBar, postToSite, syncPreviewParam])
 
   // Everything shows as soon as it's ready: the bar at once (Studio data), the page and the pane
   // each behind a skeleton until theirs arrives. The pane's column is held from the start, so the
@@ -856,7 +979,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // at a time. Both stay mounted (the hidden one keeps its size, out of sight), so the bar's Edit
   // toggles between them without reloading the page or losing the form's place.
   const documentShown = narrow && view === 'document'
-  return (
+  const layout = (
     <div
       ref={rootRef}
       style={{
@@ -977,5 +1100,10 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         </div>
       )}
     </div>
+  )
+  return (
+    <VisualEditorNavigateContext.Provider value={navigatePreview}>
+      {layout}
+    </VisualEditorNavigateContext.Provider>
   )
 }

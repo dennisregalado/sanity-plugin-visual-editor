@@ -1,6 +1,6 @@
 {
   "name": "sanity-plugin-visual-editor",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Visual Editor, preview bar, click-to-edit overlays, and Cloudflare realtime live edits for Sanity + SvelteKit, Next.js, React Router and TanStack Start.",
   "keywords": [
     "sanity",

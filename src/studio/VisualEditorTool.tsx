@@ -1089,6 +1089,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
                 structure={structure}
                 stack={stack}
                 onChange={changeStack}
+                onReplace={replaceEntry}
                 onIntent={onIntent}
                 onFocusPath={reportFocus}
                 fallback={<PaneSkeleton />}

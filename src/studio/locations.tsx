@@ -61,6 +61,93 @@ function isSubscribable<T>(value: unknown): value is Subscribable<T> {
   return typeof (value as Subscribable<T> | null)?.subscribe === 'function'
 }
 
+type LocationsSource = {
+  id: string
+  version: string | undefined
+  schemaType: ObjectSchemaType
+  resolvers: VisualEditorLocations
+  documentStore: ReturnType<typeof useDocumentStore>
+  previewStore: ReturnType<typeof useDocumentPreviewStore>
+  perspectiveStack: unknown
+}
+
+type Settle = (state: DocumentLocationsState | null | undefined | void) => void
+
+function resolverFor(resolvers: VisualEditorLocations, type: string) {
+  return typeof resolvers === 'function' ? resolvers : resolvers[type]
+}
+
+/**
+ * The resolver's state for a document, as Presentation resolves it: `settle` gets every state,
+ * `null` when the type has no resolver. Returns the unsubscribe.
+ */
+function subscribeDocumentLocations(source: LocationsSource, settle: Settle): () => void {
+  const {id, version, schemaType, resolvers, documentStore, previewStore, perspectiveStack} = source
+  const resolver = resolverFor(resolvers, schemaType.name)
+  if (!resolver) {
+    settle(null)
+    return () => {}
+  }
+  if (typeof resolver === 'object' && 'select' in resolver && 'resolve' in resolver) {
+    // The selected fields, through the preview store, as Presentation reads them.
+    const subscription = previewStore
+      .observeForPreview(
+        {_type: 'reference', _ref: id} as never,
+        {...schemaType, preview: {select: resolver.select}} as never,
+        {perspective: perspectiveStack as never},
+      )
+      .subscribe((preview) =>
+        settle(resolver.resolve((preview.snapshot as Record<string, unknown> | null) ?? null)),
+      )
+    return () => subscription.unsubscribe()
+  }
+  const value: unknown =
+    typeof resolver === 'function'
+      ? resolver(
+          {id, type: schemaType.name, version, perspectiveStack: perspectiveStack as never},
+          {documentStore},
+        )
+      : resolver
+
+  if (!isSubscribable<DocumentLocationsState | null | undefined>(value)) {
+    settle(value as DocumentLocationsState | null | undefined)
+    return () => {}
+  }
+  const subscription = value.subscribe(settle)
+  return () => subscription.unsubscribe()
+}
+
+/** How long `firstDocumentLocation` waits for a resolver before giving up. */
+const FIRST_LOCATION_TIMEOUT_MS = 10_000
+
+/**
+ * The first page a document is on, resolved as the "Used on N pages" banner resolves it (its
+ * first state), or `null`: no resolver for the type, no locations, or no answer in time.
+ */
+export function firstDocumentLocation(source: LocationsSource): Promise<DocumentLocation | null> {
+  return new Promise((resolve) => {
+    let done = false
+    let unsubscribe: (() => void) | undefined
+    const finish = (location: DocumentLocation | null) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve(location)
+      // A resolver may settle while subscribing, before `unsubscribe` is known.
+      queueMicrotask(() => unsubscribe?.())
+    }
+    const timer = setTimeout(() => finish(null), FIRST_LOCATION_TIMEOUT_MS)
+    try {
+      unsubscribe = subscribeDocumentLocations(source, (state) =>
+        finish(state?.locations?.[0] ?? null),
+      )
+    } catch (error) {
+      console.warn("sanity-visual-editor: could not resolve the document's locations", error)
+      finish(null)
+    }
+  })
+}
+
 /** Presentation's `useDocumentLocations`: the resolver's state, live. */
 function useDocumentLocations({
   id,
@@ -76,51 +163,24 @@ function useDocumentLocations({
   const documentStore = useDocumentStore()
   const previewStore = useDocumentPreviewStore()
   const {perspectiveStack} = usePerspective()
-  const resolver = typeof resolvers === 'function' ? resolvers : resolvers[schemaType.name]
+  const resolver = resolverFor(resolvers, schemaType.name)
   const [result, setResult] = useState<Result>({
     state: NO_LOCATIONS,
     status: resolver ? 'resolving' : 'empty',
   })
   const stackKey = JSON.stringify(perspectiveStack)
 
-  useEffect(() => {
-    if (!resolver) {
-      setResult({state: NO_LOCATIONS, status: 'empty'})
-      return
-    }
-    const settle = (state: DocumentLocationsState | null | undefined | void) =>
-      setResult(state ? {state, status: 'resolved'} : {state: NO_LOCATIONS, status: 'empty'})
-
-    if (typeof resolver === 'object' && 'select' in resolver && 'resolve' in resolver) {
-      // The selected fields, through the preview store, as Presentation reads them.
-      const subscription = previewStore
-        .observeForPreview(
-          {_type: 'reference', _ref: id} as never,
-          {...schemaType, preview: {select: resolver.select}} as never,
-          {perspective: perspectiveStack as never},
-        )
-        .subscribe((preview) =>
-          settle(resolver.resolve((preview.snapshot as Record<string, unknown> | null) ?? null)),
-        )
-      return () => subscription.unsubscribe()
-    }
-    const source: unknown =
-      typeof resolver === 'function'
-        ? resolver(
-            {id, type: schemaType.name, version, perspectiveStack: perspectiveStack as never},
-            {documentStore},
-          )
-        : resolver
-
-    if (!isSubscribable<DocumentLocationsState | null | undefined>(source)) {
-      settle(source as DocumentLocationsState | null | undefined)
-      return
-    }
-    const subscription = source.subscribe(settle)
-    return () => subscription.unsubscribe()
+  useEffect(
+    () =>
+      subscribeDocumentLocations(
+        {id, version, schemaType, resolvers, documentStore, previewStore, perspectiveStack},
+        (state) =>
+          setResult(state ? {state, status: 'resolved'} : {state: NO_LOCATIONS, status: 'empty'}),
+      ),
     // `perspectiveStack` by value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolver, id, version, schemaType, documentStore, previewStore, stackKey])
+    [resolver, id, version, schemaType, documentStore, previewStore, stackKey],
+  )
 
   return result
 }

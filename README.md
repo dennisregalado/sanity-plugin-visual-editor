@@ -731,7 +731,7 @@ The bar's page renders `mountPreviewBar(element, await editor.loadBar(context))`
 
 - **Secrets.** `signingSecret` (SvelteKit) and `secret` (Next.js, `createVisualEditorHandler`, React Router) sign short-link sessions, live tickets and live edits. Use a long random string and keep it out of the client bundle.
 - **`createVisualEditorHandler`** (TanStack Start, React Router) has no shared preview cookie: preview is an editor session, signed with `secret` and set only after `validatePreviewUrl` checks the Studio's preview secret, or a link session. Rotating `secret` ends every session.
-- **Short links** never carry a secret. A session opened from one can preview until the link expires and can't mint links of its own.
+- **Short links** never carry a secret. A session opened from one (a guest) can preview until the link expires, can't mint links of its own, and stays in the perspective the link was shared in: the bar shows it as a badge, `/perspective` answers `403`, and the bar's data names only the release the guest is looking at, not the rest of the release list.
 - **Next.js draft mode** is one cookie whose value is fixed per build, so a link's recipient who copies it by hand keeps draft mode until the next deploy. Redeploy to revoke.
 - **State-changing endpoints** accept same-origin requests only (the `Origin` header must name the site's host).
 
@@ -756,7 +756,7 @@ After setup or upgrades, follow [TESTING.md](./TESTING.md) (designed for both hu
 
 ### Browser tests (this repository)
 
-`e2e/` runs one Playwright suite against every example app (`examples/sveltekit`, `examples/next`, `examples/react-router`, `examples/tanstack-start`): entering preview from the Studio's preview URL, switching perspective, minting and opening `/p/<code>` links (and a link's recipient getting `403` on sharing), exiting preview, what published visitors get, and screenshots of the bar. The examples' dev servers talk to a local mock of the Sanity API (`e2e/mock-sanity/`, fixed documents in `e2e/fixtures/`), so the suite needs no project, token or network. CI runs it per example (the `e2e` job).
+`e2e/` runs one Playwright suite against every example app (`examples/sveltekit`, `examples/next`, `examples/react-router`, `examples/tanstack-start`): entering preview from the Studio's preview URL, switching perspective, minting and opening `/p/<code>` links (and a link's recipient seeing the perspective badge and no share menu, and getting `403` on sharing and on switching perspective), exiting preview, what published visitors get, and screenshots of the bar. The examples' dev servers talk to a local mock of the Sanity API (`e2e/mock-sanity/`, fixed documents in `e2e/fixtures/`), so the suite needs no project, token or network. CI runs it per example (the `e2e` job).
 
 ```bash
 # at the repository root: build the library, then install an example and the suite

@@ -177,9 +177,16 @@ test.describe('short preview links', () => {
     await visitor.goto(link.pathname)
     await expect(visitor).toHaveURL('/')
     await expect(heading(visitor)).toHaveText(HEADINGS.release)
+    // The recipient sees the perspective as a badge they can't change, in the editor's tone, and
+    // no share menu.
+    const guestNav = barNav(visitor)
     await expect(
-      barNav(visitor).getByRole('button', {name: `Perspective: ${RELEASE_TITLE}`}),
+      guestNav.getByRole('status', {name: `Perspective: ${RELEASE_TITLE}`}),
     ).toBeVisible()
+    await expect(guestNav.getByRole('button', {name: /^Perspective:/})).toHaveCount(0)
+    await expect(guestNav.getByRole('button', {name: 'Share preview'})).toHaveCount(0)
+    const editorTone = await nav.evaluate((element) => getComputedStyle(element).backgroundColor)
+    await expect(guestNav).toHaveCSS('background-color', editorTone)
     const cookies = await previewCookies(visitor.context())
     for (const name of target.linkCookies) expect(cookies, name).toHaveProperty(name)
     expect(cookies['sanity-preview-perspective']).toBe(`${RELEASE_ID},drafts`)
@@ -191,6 +198,13 @@ test.describe('short preview links', () => {
     // A link's recipient can't hand out links of their own.
     const shared = await postFromPage(visitor, '/__visual-editor/share', {pathname: '/'})
     expect(shared.status).toBe(403)
+    // …or leave the perspective the link was shared in.
+    const switched = await postFromPage(visitor, '/__visual-editor/perspective', {
+      selected: 'published',
+    })
+    expect(switched.status).toBe(403)
+    await visitor.reload()
+    await expect(heading(visitor)).toHaveText(HEADINGS.release)
   })
 
   test('an unknown link renders the expired-link page with a 404', async ({page}) => {

@@ -19,7 +19,7 @@ import type {Locator, Page} from '@playwright/test'
 
 import {RELEASE_TITLE} from '../fixtures/dataset.ts'
 import {stubLiveTransport} from '../support/browser.ts'
-import {bar, barNav, enterPreview, expect, test} from '../support/test.ts'
+import {bar, barNav, enterPreview, expect, postFromPage, test} from '../support/test.ts'
 import type {Target} from '../targets.ts'
 
 test.beforeEach(async ({context}) => {
@@ -180,5 +180,33 @@ test.describe('editor signed out of the Studio', () => {
     await expect(barNav(page).getByRole('button', {name: 'Sign in'})).toBeVisible()
     await isolateBar(page, target)
     await expectBar(page, target, 'bar-signed-out')
+  })
+})
+
+test.describe('guest on a shared link', () => {
+  test('bar with the perspective badge, in the release tone, without sharing', async ({
+    page,
+    target,
+    newVisitor,
+  }) => {
+    await enterPreview(page, target)
+    await choosePerspective(page, 'Drafts', RELEASE_TITLE)
+    const switcher = await perspectiveGroup(page).boundingBox()
+    const shared = await postFromPage(page, '/__visual-editor/share', {pathname: '/'})
+    expect(shared.status).toBe(200)
+    const {url} = JSON.parse(shared.body) as {url: string}
+
+    const guest = await newVisitor()
+    await stubLiveTransport(guest.context())
+    await guest.goto(new URL(url).pathname)
+    await expect(
+      barNav(guest).getByRole('status', {name: `Perspective: ${RELEASE_TITLE}`}),
+    ).toBeVisible()
+    await isolateBar(guest, target)
+    // The badge stands where the switcher stood, at its height.
+    expect((await perspectiveGroup(guest).boundingBox())?.height).toBe(switcher?.height)
+    await parkPointer(guest)
+    await expect(perspectiveGroup(guest)).toHaveScreenshot('bar-guest-perspective.png')
+    await expect(actionsGroup(guest)).toHaveScreenshot('bar-guest-actions.png')
   })
 })

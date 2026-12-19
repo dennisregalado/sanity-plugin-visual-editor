@@ -128,11 +128,11 @@ describe('preview mode', () => {
       request('/__visual-editor/share', post({pathname: '/'}, cookie)),
     )
     expect(reshare?.status).toBe(403)
-    // It can still pick a perspective, as on every adapter.
+    // It keeps the perspective it was shared in, as on every adapter.
     const perspective = await editor.fetch(
       request('/__visual-editor/perspective', post({selected: 'published'}, cookie)),
     )
-    expect(perspective?.status).toBe(200)
+    expect(perspective?.status).toBe(403)
   })
 
   test('an expired or unknown link renders the expired page', async () => {

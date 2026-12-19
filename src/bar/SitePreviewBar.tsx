@@ -252,10 +252,12 @@ export function SitePreviewBar({
               perspective={perspective}
               onOpenChange={(open) => setOverflow('perspective', open)}
               onSelect={switchPerspective}
+              readOnly={data.guest === true}
             />
           </div>
           <div className="preview-bar-end">
-            {data.links && (
+            {/* Guests on a shared link can't mint links of their own (the server refuses them). */}
+            {data.links && !data.guest && (
               <ShareMenu
                 sharing={data.sharing}
                 path={path ?? '/'}

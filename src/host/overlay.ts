@@ -21,6 +21,9 @@
  *   only when the set of annotations changed) and described; any whose path doesn't resolve in the
  *   document gets a dashed red outline and a console warning.
  *
+ * - Flash: when the editor turns the inspector on (`flash`), every editable element on screen is
+ *   outlined for a moment, so it's clear what can be clicked (touch screens have no hover).
+ *
  * It's on only while the host says so (`setActive`): in the Visual Editor tool's frame, while the
  * bar's inspector is on. Holding Alt/Option hides the outlines and lets clicks through to the page;
  * Esc clears the hover until the pointer moves.
@@ -59,6 +62,11 @@ export type ClickToEdit = {
   setLabels(labels: readonly NodeLabel[]): void
   /** The field focused in the document pane (`path` in URL form), or `null`. */
   setFocus(focus: {id: string; path: string} | null): void
+  /**
+   * Outline every editable element on screen for a moment (the editor just turned the inspector
+   * on). Does nothing while off; scrolling or resizing ends it early.
+   */
+  flash(): void
   destroy(): void
 }
 
@@ -76,6 +84,9 @@ const MAX_CRUMBS = 3
 const SCAN_INTERVAL_MS = 4000
 /** Most outlines drawn for focus or drift at once. */
 const MAX_MARKS = 40
+/** How long the flash of editable elements lasts, and the most it outlines. */
+const FLASH_MS = 1200
+const MAX_FLASHES = 150
 
 /** The nearest element at or above `start` whose `data-sanity` parses. */
 export function findSanityTarget(start: EventTarget | Node | null): SanityTarget | null {
@@ -152,6 +163,26 @@ const STYLE = `
   background: rgb(34 118 252 / 0.06);
 }
 .mark[data-kind="focus"] { border: 2px solid var(--accent); }
+.flash {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: rgb(34 118 252 / 0.08);
+  opacity: 0;
+  animation: flash ${FLASH_MS}ms ease-out forwards;
+}
+@keyframes flash {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flash { animation: none; opacity: 1; }
+}
 .mark[data-kind="drift"] { border: 1px dashed var(--drift); background: rgb(229 72 77 / 0.05); }
 .tab {
   position: absolute;
@@ -236,6 +267,8 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
   const style = document.createElement('style')
   style.textContent = STYLE
   const marks = document.createElement('div')
+  const flashes = document.createElement('div')
+  let flashTimer: ReturnType<typeof setTimeout> | undefined
   const box = document.createElement('div')
   box.className = 'box'
   const tab = document.createElement('div')
@@ -247,7 +280,7 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
   const note = document.createElement('span')
   note.className = 'note'
   tab.append(crumbs, label, note)
-  shadow.append(style, marks, box, tab)
+  shadow.append(style, flashes, marks, box, tab)
   document.body.appendChild(layer)
 
   const isActive = () => available && !destroyed
@@ -268,7 +301,38 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
     hideHover()
   }
 
+  function clearFlash() {
+    clearTimeout(flashTimer)
+    flashTimer = undefined
+    flashes.replaceChildren()
+  }
+
+  function flash() {
+    clearFlash()
+    if (!isActive() || altHeld) return
+    const seen = new Set<string>()
+    for (const {element} of scanPage()) {
+      if (seen.size >= MAX_FLASHES) break
+      const rect = element.getBoundingClientRect()
+      if (!onScreen(rect)) continue
+      // Nested wrappers often share a box; one outline each.
+      const key = `${rect.left},${rect.top},${rect.width},${rect.height}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const outline = document.createElement('div')
+      outline.className = 'flash'
+      Object.assign(outline.style, {
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        transform: `translate(${rect.left}px, ${rect.top}px)`,
+      })
+      flashes.appendChild(outline)
+    }
+    if (seen.size) flashTimer = setTimeout(clearFlash, FLASH_MS)
+  }
+
   function hideAll() {
+    clearFlash()
     clearHover()
     for (const mark of marks.children) (mark as HTMLElement).style.display = 'none'
     lastRects = ''
@@ -518,6 +582,8 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
 
   // Scrolling moves the page under a still pointer: hit-test again as well as re-measure.
   function onViewportChange() {
+    // The flash is drawn where things were; it ends rather than follow them.
+    clearFlash()
     if (!isActive()) return
     if (pointer) resolveAtPointer()
     if (hovered || pointer || focusTargets.length || driftTargets.length) schedule()
@@ -645,6 +711,9 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
       labelFor = null
       if (isActive()) schedule()
     },
+    flash() {
+      if (!destroyed) flash()
+    },
     setFocus(next) {
       if (destroyed) return
       focus = next && next.id && next.path ? next : null
@@ -662,6 +731,7 @@ export function mountClickToEdit(options: ClickToEditOptions): ClickToEdit {
     destroy() {
       if (destroyed) return
       destroyed = true
+      clearFlash()
       stopScanning()
       cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', onPointerMove)

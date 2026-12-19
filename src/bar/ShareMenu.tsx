@@ -106,6 +106,7 @@ export function ShareMenu({
   studio,
   toolPath,
   setOverflow,
+  external,
 }: {
   /** "Share this preview" was on when the bar loaded. */
   sharing: boolean
@@ -117,13 +118,20 @@ export function ShareMenu({
   /** The Visual Editor tool's path in the Studio, recorded as the sharing's Studio URL. */
   toolPath: string
   setOverflow: (key: string, visible: boolean) => void
+  /**
+   * Opened from elsewhere (the Visual Editor's "…" menu on a phone): no button of its own, the
+   * menu anchored to `anchor` while `open`.
+   */
+  external?: {open: boolean; anchor: HTMLElement | null; onClose: () => void}
 }) {
   const {basePath} = useBarData()
   const place = useBarPlacement()
   const [sharing, setSharing] = useState(initialSharing)
   // In the Visual Editor the sharing state arrives after the bar mounts.
   useEffect(() => setSharing(initialSharing), [initialSharing])
-  const [open, setOpen] = useState(false)
+  const [menuOpen, setOpen] = useState(false)
+  const open = external ? external.open : menuOpen
+  const externalOpen = external?.open ?? false
   const [toggling, setToggling] = useState<'enabling' | 'disabling' | null>(null)
   const [minting, setMinting] = useState(false)
   const [link, setLink] = useState<{key: string; url: string} | null>(null)
@@ -165,6 +173,11 @@ export function ShareMenu({
     return () => setOverflow('copy-confirmation', false)
   }, [confirmation, setOverflow])
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => {
+    if (!externalOpen) return
+    setOverflow('share-menu', true)
+    return () => setOverflow('share-menu', false)
+  }, [externalOpen, setOverflow])
 
   async function toggleSharing() {
     if (!studio || toggling) return
@@ -193,6 +206,7 @@ export function ShareMenu({
 
   async function copyLink() {
     if (!url) return
+    external?.onClose()
     const copied = await copyText(url)
     setConfirmation(copied ? 'copied' : 'failed')
     window.clearTimeout(timer.current)
@@ -207,7 +221,14 @@ export function ShareMenu({
     : 'Sign in to the Studio to change sharing'
 
   const menu = (
-    <Menu style={{maxWidth: 248}}>
+    <Menu
+      style={{maxWidth: 248}}
+      {...(external && {
+        onClickOutside: external.onClose,
+        onEscape: external.onClose,
+        shouldFocus: 'first' as const,
+      })}
+    >
       <label style={{cursor: studio ? 'pointer' : 'default'}}>
         <Grid
           gapX={3}
@@ -312,6 +333,42 @@ export function ShareMenu({
     </Flex>
   )
 
+  const confirmationPopover = (
+    // Anchored by element, above the button, after the menu closes.
+    <Popover
+      referenceElement={external ? external.anchor : anchor}
+      content={confirmationContent}
+      open={confirmation !== null}
+      portal
+      animate
+      placement={place('top')}
+      fallbackPlacements={[place('top-end'), place('top-start')]}
+      tone="default"
+      zOffset={3000}
+      role="status"
+    />
+  )
+
+  if (external) {
+    return (
+      <>
+        <Popover
+          referenceElement={external.anchor}
+          content={menu}
+          open={external.open}
+          portal
+          animate
+          constrainSize
+          placement={place('top-start')}
+          fallbackPlacements={[place('top-end')]}
+          tone="default"
+          zOffset={3000}
+        />
+        {confirmationPopover}
+      </>
+    )
+  }
+
   return (
     <span ref={setAnchor} style={{display: 'flex'}}>
       <MenuButton
@@ -336,19 +393,7 @@ export function ShareMenu({
         button={<Button mode="bleed" padding={2} icon={ShareIcon} aria-label="Share preview" />}
         menu={menu}
       />
-      {/* Anchored by element, above the button, after the menu closes. */}
-      <Popover
-        referenceElement={anchor}
-        content={confirmationContent}
-        open={confirmation !== null}
-        portal
-        animate
-        placement={place('top')}
-        fallbackPlacements={[place('top-end'), place('top-start')]}
-        tone="default"
-        zOffset={3000}
-        role="status"
-      />
+      {confirmationPopover}
     </span>
   )
 }

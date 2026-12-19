@@ -284,6 +284,7 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
         break
       case 'sanity-visual-editor:inspector':
         clickToEdit?.setActive(event.data.active)
+        if (event.data.active && event.data.flash) clickToEdit?.flash()
         break
       case 'sanity-visual-editor:labels':
         clickToEdit?.setLabels(event.data.labels)

@@ -8,7 +8,7 @@ import {beforeEach, describe, expect, test, vi} from 'vitest'
 import {RELEASES_QUERY} from '../src/core/perspective'
 import {memoryStore} from '../src/core/preview-links'
 import type {PreviewClient} from '../src/server'
-import {signEditorSession} from '../src/server/link-session'
+import {LINK_SESSION_COOKIE, signEditorSession, signLinkSession} from '../src/server/link-session'
 import {createReactRouterVisualEditor} from '../src/react-router'
 import {createSvelteKitVisualEditor} from '../src/sveltekit'
 import {createVisualEditorHandler} from '../src/server/visual-editor-handler'
@@ -46,18 +46,27 @@ const client = {
 } as unknown as PreviewClient &
   Parameters<typeof import('@sanity/preview-url-secret').validatePreviewUrl>[0]
 
-type Session = 'editor' | 'visitor'
+/** An editor, a guest who opened a shared `/p/<code>` link, or someone outside preview. */
+type Session = 'editor' | 'guest' | 'visitor'
+
+const linkExpiry = () => Date.now() + 60 * 60 * 1000
+const guestCookie = async () => signLinkSession(SECRET, linkExpiry())
 type Driver = (path: string, init: RequestInit, session: Session) => Promise<Response>
 
 const config = {brand: {title: 'Acme'}, links: {store: memoryStore()}, secret: SECRET}
 
 const sveltekit: Driver = async (path, init, session) => {
   const editor = createSvelteKitVisualEditor(config)
+  const link = session === 'guest' ? await guestCookie() : undefined
   const event = {
     url: new URL(path, ORIGIN),
     request: new Request(new URL(path, ORIGIN), init),
     locals: {sanity: {previewEnabled: session === 'editor', client}},
-    cookies: {get: () => undefined, set: () => {}},
+    cookies: {
+      get: (name: string) =>
+        name === LINK_SESSION_COOKIE && session === 'guest' ? link : undefined,
+      set: () => {},
+    },
     setHeaders: () => {},
   } as unknown as RequestEvent
   return editor.handle({event, resolve: () => new Response('page', {status: 299})})
@@ -65,10 +74,14 @@ const sveltekit: Driver = async (path, init, session) => {
 
 const nextjs: Driver = async (path, init, session) => {
   const editor = createNextVisualEditor({...config, client})
-  next.draft = session === 'editor'
+  next.draft = session !== 'visitor'
   next.cookies.clear()
   if (session === 'editor') {
     next.cookies.set('__sanity_preview_editor', await signEditorSession(SECRET))
+  }
+  // Next.js keeps the link's expiry (seconds) as a marker beside draft mode.
+  if (session === 'guest') {
+    next.cookies.set(LINK_SESSION_COOKIE, String(Math.floor(linkExpiry() / 1000)))
   }
   const request = new Request(new URL(path, ORIGIN), init)
   const handler = init.method === 'POST' ? editor.handlers.POST : editor.handlers.GET
@@ -83,6 +96,7 @@ const handler: Driver = async (path, init, session) => {
   if (session === 'editor') {
     headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
   }
+  if (session === 'guest') headers.set('cookie', `${LINK_SESSION_COOKIE}=${await guestCookie()}`)
   const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
   return response ?? new Response('page', {status: 299})
 }
@@ -94,6 +108,7 @@ const reactRouter: Driver = async (path, init, session) => {
   if (session === 'editor') {
     headers.set('cookie', `__sanity_preview_editor=${await signEditorSession(SECRET)}`)
   }
+  if (session === 'guest') headers.set('cookie', `${LINK_SESSION_COOKIE}=${await guestCookie()}`)
   const response = await editor.fetch(new Request(new URL(path, ORIGIN), {...init, headers}))
   return response ?? new Response('page', {status: 299})
 }
@@ -153,6 +168,18 @@ describe.each([
     expect((await request('/__visual-editor/share', post({pathname: '/'}), 'visitor')).status).toBe(
       404,
     )
+  })
+
+  test('a link guest can neither switch perspective nor mint links (403)', async () => {
+    const switched = await request(
+      '/__visual-editor/perspective',
+      post({selected: 'published'}),
+      'guest',
+    )
+    expect(switched.status).toBe(403)
+    expect(switched.headers.get('set-cookie')).toBeNull()
+    const shared = await request('/__visual-editor/share', post({pathname: '/'}), 'guest')
+    expect(shared.status).toBe(403)
   })
 
   test('share: an off-site pathname is refused', async () => {

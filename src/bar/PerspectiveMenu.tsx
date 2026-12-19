@@ -61,6 +61,11 @@ export type PerspectiveMenuProps = {
   onOpenChange: (open: boolean) => void
   /** Switches to a selection (`usePerspectiveSwitch`). */
   onSelect: (next: PerspectiveSelection) => void
+  /**
+   * Shows the current perspective as a badge with no menu: for guests on a shared preview link,
+   * who see the page in the perspective it was shared in.
+   */
+  readOnly?: boolean
 }
 
 /** A menu selection: the chosen layer and the layers hidden with the eye toggle. */
@@ -230,6 +235,7 @@ export function PerspectiveMenu({
   perspective,
   onOpenChange,
   onSelect,
+  readOnly = false,
 }: PerspectiveMenuProps) {
   const {basePath, studioPath} = useBarData()
   const place = useBarPlacement()
@@ -264,6 +270,37 @@ export function PerspectiveMenu({
     : layers
   const selectedLayer = layers.find((layer) => layer.id === selected) ?? layers[1]
   const lastIndex = selected === PUBLISHED ? 0 : layers.indexOf(selectedLayer)
+
+  const label = (
+    <Box padding={2} style={{userSelect: 'none', overflow: 'hidden'}}>
+      <Flex align="center" gap={2}>
+        <LayerIcon layer={selectedLayer} />
+        <Text size={1} weight="medium" textOverflow="ellipsis">
+          {selectedLayer.title}
+        </Text>
+      </Flex>
+    </Box>
+  )
+
+  if (readOnly) {
+    // The same pill, without the chevron menu. The label is as tall as the menu's button, so the
+    // badge keeps the switcher's height.
+    return (
+      <StudioTooltip content={`This preview link shows ${selectedLayer.title}`}>
+        <Card
+          border
+          radius="full"
+          tone="inherit"
+          flex="none"
+          role="status"
+          aria-label={`Perspective: ${selectedLayer.title}`}
+          style={{display: 'flex', alignItems: 'center', padding: 2, margin: '-3px 0'}}
+        >
+          {label}
+        </Card>
+      </StudioTooltip>
+    )
+  }
 
   function rangePosition(index: number) {
     if (query || lastIndex === 0) return undefined
@@ -390,14 +427,7 @@ export function PerspectiveMenu({
       flex="none"
       style={{display: 'flex', alignItems: 'center', gap: 2, padding: 2, margin: '-3px 0'}}
     >
-      <Box padding={2} style={{userSelect: 'none', overflow: 'hidden'}}>
-        <Flex align="center" gap={2}>
-          <LayerIcon layer={selectedLayer} />
-          <Text size={1} weight="medium" textOverflow="ellipsis">
-            {selectedLayer.title}
-          </Text>
-        </Flex>
-      </Box>
+      {label}
       <MenuButton
         id="preview-perspective"
         onOpen={() => onOpenChange(true)}

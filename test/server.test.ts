@@ -83,6 +83,29 @@ describe('loadBar', () => {
     expect((await createPreviewBar({brand}).loadBar(ctx()))?.projectId).toBeNull()
   })
 
+  test('an editor is no guest; a link guest gets only its own release and no sharing', async () => {
+    const bar = createPreviewBar({brand, links: {store: memoryStore()}})
+    expect((await bar.loadBar(ctx()))?.guest).toBe(false)
+    // An editor session wins over a link session on the same browser.
+    expect((await bar.loadBar(ctx({}, {linkSession: true, editor: true})))?.guest).toBe(false)
+
+    const inDrafts = ctx({}, {linkSession: true})
+    const guestData = await bar.loadBar(inDrafts)
+    expect(guestData).toMatchObject({
+      guest: true,
+      sharing: false,
+      releases: [],
+      perspective: 'drafts',
+    })
+    expect(vi.mocked(inDrafts.client.fetch)).not.toHaveBeenCalledWith(fetchSharedAccessQuery)
+
+    const inRelease = await bar.loadBar(
+      ctx({}, {linkSession: true, perspective: ['rSpring', 'drafts']}),
+    )
+    expect(inRelease?.releases.map((r) => r._id)).toEqual(['_.releases.rSpring'])
+    expect(inRelease?.perspective).toBe('rSpring,drafts')
+  })
+
   test('without links, sharing is never read and stays off', async () => {
     const bar = createPreviewBar({brand})
     const context = ctx()
@@ -108,6 +131,18 @@ describe('perspective', () => {
     expect((await bar.perspective(ctx({}, {previewEnabled: false}))).status).toBe(404)
     expect((await bar.perspective(ctx({origin: 'https://evil.example'}))).status).toBe(403)
     expect((await bar.perspective(ctx({body: {selected: 'rNope'}}))).status).toBe(400)
+  })
+
+  test('a link guest keeps the perspective it was shared in (403, no cookie)', async () => {
+    const response = await bar.perspective(
+      ctx({body: {selected: 'published'}}, {linkSession: true}),
+    )
+    expect(response.status).toBe(403)
+    expect(response.headers.get('set-cookie')).toBeNull()
+    const editor = await bar.perspective(
+      ctx({body: {selected: 'published'}}, {linkSession: true, editor: true}),
+    )
+    expect(editor.status).toBe(200)
   })
 })
 

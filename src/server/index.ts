@@ -110,7 +110,8 @@ export type PreviewContext = {
   perspective: PreviewPerspective
   /**
    * Preview mode came from opening a short link rather than from an editor (the adapter's
-   * link-session cookie). Such sessions can't mint links of their own.
+   * link-session cookie). Such sessions can't mint links of their own or switch perspective,
+   * unless an editor session is present too (`editor: true` wins).
    */
   linkSession?: boolean
   /**
@@ -202,8 +203,31 @@ export function fetchReleases(client: PreviewClient) {
     .then((releases) => releases ?? [])
 }
 
+/**
+ * A guest: preview came from opening a short link, and no editor session is present (an editor
+ * session wins on the same browser). Guests see the page in the perspective they were sent and
+ * can neither switch it nor mint links.
+ */
+function isLinkGuest(ctx: PreviewContext) {
+  return ctx.linkSession === true && ctx.editor !== true
+}
+
 function rawClient(client: PreviewClient) {
   return client.withConfig({perspective: 'raw', useCdn: false, stega: false})
+}
+
+/**
+ * The releases a guest's bar gets: only the one its perspective is on, for the badge's title and
+ * the bar's tone. The rest of the release list (titles of unshipped work) stays on the server.
+ */
+function guestReleases(
+  releases: ReleaseDocument[],
+  perspective: PreviewPerspective,
+  guest: boolean,
+) {
+  if (!guest) return releases
+  const selected = Array.isArray(perspective) ? perspective[0] : null
+  return releases.filter((release) => releaseIdOf(release) === selected)
 }
 
 export function createPreviewBar(options: PreviewBarOptions) {
@@ -226,11 +250,12 @@ export function createPreviewBar(options: PreviewBarOptions) {
   /** The bar page's data, or `null` outside preview (render a 404). */
   async function loadBar(ctx: PreviewContext): Promise<PreviewBarData | null> {
     if (!ctx.previewEnabled) return null
+    const guest = isLinkGuest(ctx)
     const [releasesResult, shareSecretResult] = await Promise.allSettled([
       fetchReleases(ctx.client),
       // Presentation's "Share this preview" secret exists only while an editor has sharing on.
-      // The bar only learns whether it exists; links are minted server-side.
-      links
+      // The bar only learns whether it exists; links are minted server-side. Guests can't share.
+      links && !guest
         ? rawClient(ctx.client).fetch<string | null>(fetchSharedAccessQuery)
         : Promise.resolve(null),
     ])
@@ -249,13 +274,17 @@ export function createPreviewBar(options: PreviewBarOptions) {
       visualEditorTool,
       projectId: options.projectId ?? ctx.client.config?.().projectId ?? null,
       basePath,
-      releases: releasesResult.status === 'fulfilled' ? activeReleases(releasesResult.value) : [],
+      releases:
+        releasesResult.status === 'fulfilled'
+          ? guestReleases(activeReleases(releasesResult.value), ctx.perspective, guest)
+          : [],
       releasesError: releasesResult.status === 'rejected',
       sharing: shareSecretResult.status === 'fulfilled' && Boolean(shareSecretResult.value),
       links: Boolean(links),
       perspective: serializePerspective(ctx.perspective),
       search: search ? searchKinds(search) : null,
       pageDocuments: Boolean(options.pageDocuments),
+      guest,
     }
   }
 
@@ -266,6 +295,8 @@ export function createPreviewBar(options: PreviewBarOptions) {
   async function perspective(ctx: PreviewContext): Promise<Response> {
     if (!ctx.previewEnabled) return status(404, 'Not found')
     if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
+    if (isLinkGuest(ctx))
+      return status(403, 'A preview link keeps the perspective it was shared in')
     const body = (await ctx.request.json().catch(() => ({}))) as {
       selected?: unknown
       excluded?: unknown
@@ -387,7 +418,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
   async function share(ctx: PreviewContext): Promise<Response> {
     if (!ctx.previewEnabled || !links) return status(404, 'Not found')
     if (!sameOrigin(ctx.request)) return status(403, 'Forbidden')
-    if (ctx.linkSession) return status(403, 'Preview links can’t be shared from a preview link')
+    if (isLinkGuest(ctx)) return status(403, 'Preview links can’t be shared from a preview link')
     if (ctx.editor === false) {
       return status(403, 'Sharing needs an editor session: open this page from the Studio')
     }

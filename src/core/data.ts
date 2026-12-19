@@ -50,6 +50,12 @@ export type PreviewBarData = {
   pageDocuments: boolean
   /** The search's type filter, or `null` when search is off. */
   search: SearchKindOption[] | null
+  /**
+   * Preview came from opening a short link (no editor session): the bar shows the perspective as a
+   * badge that can't be changed, and no share menu. `releases` then holds only the release the
+   * perspective is on. Omitted (data from an older server or built by hand) means an editor.
+   */
+  guest?: boolean
 }
 
 /** What the expired-link page renders from. */

@@ -1,5 +1,23 @@
 # sanity-plugin-visual-editor
 
+## 2.4.0
+
+### Minor Changes
+
+- a82c730: Visual Editor on phones, and a flash when the inspector turns on.
+
+  - Bar: narrower than 540px, the row keeps Exit, "…", the perspective, go-to-page, the inspector and Edit. The page picker becomes a search button, "Create new document" and Share move into "…", the viewport menu is hidden (the frame is already a phone's width), and a long perspective title truncates instead of pushing Edit off screen. Wider bars are unchanged.
+  - Click-to-edit: when the editor turns the inspector on (its button or ⌘⇧I), every editable element on screen is outlined for about a second, so it's clear what can be clicked. Not on page loads while it stays on. The `inspector` message gains an optional `flash`, and `mountClickToEdit`'s handle a `flash()` method.
+
+- abef3f3: Preview bar: guests on a shared `/p/<code>` link see what they were sent, and nothing they can't use. Until now a link's recipient got the editor's controls: a share menu that could never make a link (the server refuses guests, so it showed "QR code will appear here" and a disabled "Copy preview link" for good), and a perspective switcher that let them leave the perspective the link was shared in and listed every active release.
+
+  - **Perspective badge.** A guest's bar shows the perspective as the switcher's pill without its menu ("Drafts", "Published" or the release's title, with its icon), and keeps the perspective's tone, so the bar still says what they're looking at.
+  - **No share menu** for guests.
+  - **Enforced on the server.** `POST <basePath>/perspective` answers `403` for a link session, as `share` already did. `loadBar` sends `guest: true` and, for a guest, only the release the perspective is on (for the badge and the tone) and no sharing state.
+  - **An editor session wins.** A browser that holds both an editor session and a link session is an editor's, on every adapter (on Next.js, a link session used to block sharing for such an editor).
+
+  Editors see no change: same switcher, same share menu, same pixels. `PreviewBarData` has a new optional `guest`; data from an older server (without it) renders the editor's bar.
+
 ## 2.3.1
 
 ### Patch Changes

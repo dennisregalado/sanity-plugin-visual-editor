@@ -4,6 +4,8 @@ import CogIcon from '@sanity/icons/Cog'
 import EllipsisHorizontalIcon from '@sanity/icons/EllipsisHorizontal'
 import EyeOpenIcon from '@sanity/icons/EyeOpen'
 import LeaveIcon from '@sanity/icons/Leave'
+import SearchIcon from '@sanity/icons/Search'
+import ShareIcon from '@sanity/icons/Share'
 import {Button, Card} from '@sanity/ui'
 import {Menu, MenuButton, MenuDivider} from '@sanity/ui/menu'
 import {AnimatePresence} from 'motion/react'
@@ -53,6 +55,12 @@ const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
 .visual-editor-bar { container-type: inline-size; }
 .visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
+/* Phones: the perspective pill gives way before the buttons do. */
+.visual-editor-bar-compact .preview-bar-start { flex: 0 1 auto; min-width: 0; }
+.visual-editor-bar-compact .preview-bar-perspective { flex: 0 1 auto !important; min-width: 0; }
+.visual-editor-bar-compact .preview-bar-perspective > :first-child,
+.visual-editor-bar-compact .preview-bar-perspective > :first-child > *,
+.visual-editor-bar-compact .preview-bar-perspective > :first-child > * > :last-child { min-width: 0; }
 @container (min-width: 760px) {
   .visual-editor-bar .preview-bar-layout {
     display: grid;
@@ -62,6 +70,13 @@ const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
   .visual-editor-bar .preview-bar-end { justify-self: end; }
 }
 `
+
+/**
+ * Narrower than this (a phone), the bar keeps Exit, "…", the perspective, go-to-page, the
+ * inspector and Edit in the row: the page picker shrinks to a search button, "Create new document"
+ * and Share move into "…", and the viewport menu goes (the frame is already a phone's width).
+ */
+export const COMPACT_BAR_WIDTH = 540
 
 export function VisualEditorBar({
   data,
@@ -92,7 +107,14 @@ export function VisualEditorBar({
   const toolEditorOpen = toolEditor.open
   const [barElement, setBarElement] = useState<HTMLElement | null>(null)
   const barWidth = useElementWidth(barElement)
-  const showLabels = barWidth >= 600
+  const compact = barWidth < COMPACT_BAR_WIDTH
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
+  const [compactShareOpen, setCompactShareOpen] = useState(false)
+  // The viewport menu hides on a phone; the frame goes back to full width with it (and the menu
+  // starts at Desktop when it comes back).
+  useEffect(() => {
+    if (compact) postToHost({type: 'sanity-visual-editor:viewport', mode: 'desktop'})
+  }, [compact])
   const [perspective, setPerspective] = useState<PreviewPerspective>(() =>
     parsePerspective(data.perspective),
   )
@@ -167,13 +189,20 @@ export function VisualEditorBar({
   }, [])
 
   const [inspector, setInspector] = useState(() => readInspector())
+  // Turned on by the editor (not restored for the tab): the page flashes what's editable.
+  const flashInspector = useRef(false)
   const toggleInspector = useCallback(() => {
     setOverflow('inspector', false)
-    setInspector((active) => !active)
+    setInspector((active) => {
+      flashInspector.current = !active
+      return !active
+    })
   }, [setOverflow])
   useEffect(() => {
     store('sessionStorage', INSPECTOR_KEY, inspector ? '1' : null)
-    postToHost({type: 'sanity-visual-editor:inspector', active: inspector})
+    const flash = inspector && flashInspector.current
+    flashInspector.current = false
+    postToHost({type: 'sanity-visual-editor:inspector', active: inspector, ...(flash && {flash})})
   }, [inspector])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -299,7 +328,7 @@ export function VisualEditorBar({
         padding={3}
         borderBottom
         ref={setBarElement}
-        className="preview-bar-card visual-editor-bar"
+        className={`preview-bar-card visual-editor-bar${compact ? ' visual-editor-bar-compact' : ''}`}
         style={{width: '100%'}}
       >
         <div className="preview-bar-layout">
@@ -317,7 +346,21 @@ export function VisualEditorBar({
                 />
               </StudioTooltip>
             </span>
-            <MoreMenu path={path} menu={options.menu} setOverflow={setOverflow} />
+            <MoreMenu
+              path={path}
+              menu={options.menu}
+              setOverflow={setOverflow}
+              anchorRef={setMoreAnchor}
+              onNewDocument={
+                compact && signedIn && studioReady
+                  ? () => {
+                      setNewDocumentAnchor(moreAnchor)
+                      setNewDocumentOpen(true)
+                    }
+                  : undefined
+              }
+              onShare={compact && data.links ? () => setCompactShareOpen(true) : undefined}
+            />
             <PerspectiveMenu
               releases={data.releases}
               releasesError={data.releasesError}
@@ -327,7 +370,7 @@ export function VisualEditorBar({
             />
           </div>
           <div className="preview-bar-center">
-            {data.search && (
+            {data.search && !compact && (
               <PagePicker
                 preview={
                   toolPage ? (
@@ -346,17 +389,32 @@ export function VisualEditorBar({
             )}
           </div>
           <div className="preview-bar-end">
+            {data.search && compact && (
+              <span style={{display: 'flex'}} {...overflowWhileHovered('page-picker', setOverflow)}>
+                <StudioTooltip content="Go to page" hotkeys={['Mod', 'K']}>
+                  <Button
+                    mode="bleed"
+                    padding={2}
+                    icon={SearchIcon}
+                    aria-label="Go to another page"
+                    onClick={openSearch}
+                  />
+                </StudioTooltip>
+              </span>
+            )}
             <InspectorButton
               active={inspector}
               onToggle={toggleInspector}
               onHoverChange={(hovered) => setOverflow('inspector', hovered)}
             />
-            <ViewportButton
-              onChange={(mode) => postToHost({type: 'sanity-visual-editor:viewport', mode})}
-              onOpenChange={(open) => setOverflow('viewport-menu', open)}
-              onHoverChange={(hovered) => setOverflow('viewport', hovered)}
-            />
-            {signedIn && studioReady && (
+            {!compact && (
+              <ViewportButton
+                onChange={(mode) => postToHost({type: 'sanity-visual-editor:viewport', mode})}
+                onOpenChange={(open) => setOverflow('viewport-menu', open)}
+                onHoverChange={(hovered) => setOverflow('viewport', hovered)}
+              />
+            )}
+            {signedIn && studioReady && !compact && (
               <span
                 style={{display: 'flex'}}
                 {...overflowWhileHovered('new-document-button', setOverflow)}
@@ -384,6 +442,15 @@ export function VisualEditorBar({
                 studio={signedIn ? studioSharing : null}
                 toolPath={window.location.pathname}
                 setOverflow={setOverflow}
+                external={
+                  compact
+                    ? {
+                        open: compactShareOpen,
+                        anchor: moreAnchor,
+                        onClose: () => setCompactShareOpen(false),
+                      }
+                    : undefined
+                }
               />
             )}
             {editAction && (
@@ -449,14 +516,26 @@ function MoreMenu({
   path,
   menu,
   setOverflow,
+  anchorRef,
+  onNewDocument,
+  onShare,
 }: {
   path: string | null
   menu?: PreviewBarClientOptions['menu']
   setOverflow: SetOverflow
+  /** The button's wrapper, for what its items open (on a phone, new document and Share). */
+  anchorRef?: (element: HTMLElement | null) => void
+  /** On a phone, the bar's "+" and Share buttons, as items. */
+  onNewDocument?: () => void
+  onShare?: () => void
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <span style={{display: 'flex'}} {...overflowWhileHovered('more-button', setOverflow)}>
+    <span
+      ref={anchorRef}
+      style={{display: 'flex'}}
+      {...overflowWhileHovered('more-button', setOverflow)}
+    >
       <StudioTooltip content="Show more" disabled={open}>
         <span style={{display: 'flex'}}>
           <MenuButton
@@ -488,6 +567,22 @@ function MoreMenu({
             menu={
               <Menu padding={1}>
                 <StudioMenuItem icon={EyeOpenIcon} text="View" href={path ?? '/'} />
+                {(onNewDocument || onShare) && <MenuDivider />}
+                {onNewDocument && (
+                  <StudioMenuItem
+                    icon={AddIcon}
+                    text="Create new document"
+                    // After the menu has closed and handed focus back to its button.
+                    onClick={() => requestAnimationFrame(onNewDocument)}
+                  />
+                )}
+                {onShare && (
+                  <StudioMenuItem
+                    icon={ShareIcon}
+                    text="Share preview"
+                    onClick={() => requestAnimationFrame(onShare)}
+                  />
+                )}
                 {(menu?.code || menu?.editPreferences) && <MenuDivider />}
                 {menu?.code && <StudioMenuItem icon={CodeIcon} text="Edit code" href={menu.code} />}
                 {menu?.editPreferences && (

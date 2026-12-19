@@ -425,6 +425,7 @@ export function PerspectiveMenu({
       radius="full"
       tone="inherit"
       flex="none"
+      className="preview-bar-perspective"
       style={{display: 'flex', alignItems: 'center', gap: 2, padding: 2, margin: '-3px 0'}}
     >
       {label}

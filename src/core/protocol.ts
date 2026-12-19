@@ -163,8 +163,9 @@ export type PreviewBarMessage =
   /**
    * Bar → Visual Editor tool → framed site: the inspector (the bar's "Activate inspector" button or
    * ⌘⇧I) turned click-to-edit on or off. The tool resends it after every page load in the frame.
+   * `flash`: the editor just turned it on, so the page briefly outlines everything editable.
    */
-  | {type: 'sanity-visual-editor:inspector'; active: boolean}
+  | {type: 'sanity-visual-editor:inspector'; active: boolean; flash?: boolean}
   /** Framed site → Visual Editor tool → bar: ⌘⇧I was pressed on the page; toggle the inspector. */
   | {type: 'sanity-visual-editor:toggle-inspector'}
   /**
@@ -214,7 +215,11 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
     case 'sanity-visual-editor:toggle-inspector':
       return true
     case 'sanity-visual-editor:inspector':
-      return 'active' in data && typeof data.active === 'boolean'
+      return (
+        'active' in data &&
+        typeof data.active === 'boolean' &&
+        (!('flash' in data) || data.flash === undefined || typeof data.flash === 'boolean')
+      )
     case 'sanity-visual-editor:navigate':
       return 'href' in data && isRootRelative(data.href)
     case 'sanity-visual-editor:menu':

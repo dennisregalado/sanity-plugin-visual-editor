@@ -21,6 +21,7 @@ import {
 import {isInspectorShortcut, type PreviewBarMessage} from '../core/protocol'
 import {BarPositionContext} from './context'
 import {InspectorButton} from './InspectorButton'
+import {LanguageMenu, useBarLanguages} from './LanguageMenu'
 import {NativePagePreview, PagePicker, pageFallbackTitle} from './PagePicker'
 import {PerspectiveMenu, studioPerspectiveParams, usePerspectiveSwitch} from './PerspectiveMenu'
 import {StudioMenuItem} from './StudioMenuItem'
@@ -151,6 +152,8 @@ export function VisualEditorBar({
   const [studioSharing, setStudioSharing] = useState<StudioSharingClient | null>(null)
   const studioSearch = signedIn && studioReady && Boolean(data.search)
   const searchTypes = (data.search ?? []).flatMap(({kind}) => (kind === 'route' ? [] : [kind]))
+  // The bar's data comes from the Studio here, so the site says which languages it has
+  const languages = useBarLanguages(data.basePath, data.languages)
 
   const [pageDocument, setPageDocument] = useState<{_id: string; _type: string} | null>(null)
   useEffect(() => {
@@ -385,6 +388,17 @@ export function VisualEditorBar({
                 loading={toolPage === undefined}
                 onOpen={openSearch}
                 onHoverChange={(hovered) => setOverflow('page-picker', hovered)}
+              />
+            )}
+            {languages && (
+              <LanguageMenu
+                basePath={data.basePath}
+                languages={languages}
+                path={path}
+                compact={compact}
+                onNavigate={(href) => postToHost({type: 'sanity-visual-editor:navigate', href})}
+                onOpenChange={(open) => setOverflow('language', open)}
+                onHoverChange={(hovered) => setOverflow('language-button', hovered)}
               />
             )}
           </div>

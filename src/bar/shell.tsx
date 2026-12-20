@@ -68,7 +68,7 @@ export const SHARED_BAR_CSS = `
 .preview-bar-home:focus-visible { box-shadow: 0 0 0 1px var(--card-bg-color), 0 0 0 3px var(--card-focus-ring-color); }
 .preview-bar-layout { display: flex; align-items: center; gap: 4px; }
 .preview-bar-start { display: flex; align-items: center; gap: 4px; flex: none; }
-.preview-bar-center { display: flex; align-items: center; flex: 1; min-width: 0; }
+.preview-bar-center { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .preview-bar-end { display: flex; align-items: center; gap: 4px; flex: none; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-corner { background-color: transparent; }

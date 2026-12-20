@@ -53,7 +53,18 @@ const linkExpiry = () => Date.now() + 60 * 60 * 1000
 const guestCookie = async () => signLinkSession(SECRET, linkExpiry())
 type Driver = (path: string, init: RequestInit, session: Session) => Promise<Response>
 
-const config = {brand: {title: 'Acme'}, links: {store: memoryStore()}, secret: SECRET}
+const config = {
+  brand: {title: 'Acme'},
+  links: {store: memoryStore()},
+  secret: SECRET,
+  localization: {
+    defaultLanguage: 'en',
+    languages: [
+      {id: 'en', title: 'English'},
+      {id: 'fr', title: 'Français'},
+    ],
+  },
+}
 
 const sveltekit: Driver = async (path, init, session) => {
   const editor = createSvelteKitVisualEditor(config)
@@ -201,6 +212,24 @@ describe.each([
       'editor',
     )
     expect(foreign.status).toBe(403)
+  })
+
+  test('language: the localization option reaches the bar; 404 outside preview', async () => {
+    const listed = await request('/__visual-editor/language', {}, 'editor')
+    expect(listed.status).toBe(200)
+    expect(await listed.json()).toEqual({
+      languages: [
+        {id: 'en', title: 'English', prefix: ''},
+        {id: 'fr', title: 'Français', prefix: '/fr'},
+      ],
+    })
+    const switched = await request(
+      '/__visual-editor/language?path=/products/oil&language=fr',
+      {},
+      'editor',
+    )
+    expect(await switched.json()).toEqual({href: '/fr/products/oil', translated: false})
+    expect((await request('/__visual-editor/language', {}, 'visitor')).status).toBe(404)
   })
 
   test('document and resolve: 404 when not configured', async () => {

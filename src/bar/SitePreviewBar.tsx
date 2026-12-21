@@ -13,7 +13,12 @@ import {
 } from '../core/perspective'
 import {useBarData, useBarPlacement} from './context'
 import {fetchCurrentUser, openStudioSignIn, useStudioSession} from './session'
-import {PerspectiveMenu, studioPerspectiveParams, usePerspectiveSwitch} from './PerspectiveMenu'
+import {
+  PerspectiveMenu,
+  studioPerspectiveParams,
+  usePerspectiveSwitch,
+  type DocumentVersions,
+} from './PerspectiveMenu'
 import {LanguageMenu, useBarLanguages} from './LanguageMenu'
 import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
@@ -29,15 +34,24 @@ import {
   useHostOverflow,
   useHostPath,
   useHostRefresh,
-  useLiveStatusToasts,
   useSearchShortcut,
   type PreviewBarClientOptions,
   type SetOverflow,
 } from './shell'
+import {
+  LIVE_STATUS_CSS,
+  LiveStatusAnnouncer,
+  LiveStatusIcon,
+  ReconnectProgress,
+  useLiveStatus,
+} from './LiveStatus'
 import {BarPositionContext} from './context'
 import {DEFAULT_VISUAL_EDITOR_TOOL, editActionFor, visualEditorToolFor} from './edit-action'
 
-const SITE_BAR_CSS = `${SHARED_BAR_CSS}
+/** `<basePath>/document`'s answer: the page's document and its versions' timestamps. */
+type PageDocument = {_id: string; _type: string} & Partial<DocumentVersions>
+
+const SITE_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -125,7 +139,8 @@ export function SitePreviewBar({
 }) {
   const path = useHostPath()
   const position = useContext(BarPositionContext)
-  useLiveStatusToasts()
+  const liveStatus = useLiveStatus()
+  const offline = liveStatus === 'offline'
   const visualEditorTool = visualEditorToolFor(options.visualEditor, data.visualEditorTool)
   const [barElement, setBarElement] = useState<HTMLElement | null>(null)
   const barWidth = useElementWidth(barElement)
@@ -165,6 +180,25 @@ export function SitePreviewBar({
   const searchTypes = (data.search ?? []).flatMap(({kind}) => (kind === 'route' ? [] : [kind]))
 
   const editAction = editActionFor({signedIn, tool: visualEditorTool})
+
+  // A guest's Published and Drafts chips open the page's document in the Studio.
+  const guest = data.guest === true
+  const [pageDocument, setPageDocument] = useState<PageDocument | null>(null)
+  useEffect(() => {
+    if (!guest || !data.pageDocuments || path === null) return
+    let cancelled = false
+    fetch(`${data.basePath}/document?${new URLSearchParams({path: path ?? '/'})}`)
+      .then((response) => (response.ok ? response.json() : {document: null}))
+      .then(({document}: {document: PageDocument | null}) => {
+        if (!cancelled) setPageDocument(document)
+      })
+      .catch(() => {
+        if (!cancelled) setPageDocument(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [guest, data.pageDocuments, data.basePath, path])
   const languages = useBarLanguages(data.basePath, data.languages)
 
   function closeStudioSearch() {
@@ -221,7 +255,8 @@ export function SitePreviewBar({
       }}
     >
       <Card
-        tone={perspectiveTone(perspective, data.releases)}
+        tone={offline ? 'critical' : perspectiveTone(perspective, data.releases)}
+        data-live-status={liveStatus ?? undefined}
         as="nav"
         aria-label="Sanity preview"
         padding={3}
@@ -253,8 +288,19 @@ export function SitePreviewBar({
               releasesError={data.releasesError}
               perspective={perspective}
               onOpenChange={(open) => setOverflow('perspective', open)}
+              onTooltipChange={(visible) => setOverflow('perspective-avatar', visible)}
               onSelect={switchPerspective}
-              readOnly={data.guest === true}
+              readOnly={guest}
+              documentVersions={
+                pageDocument
+                  ? {published: pageDocument.published ?? null, draft: pageDocument.draft ?? null}
+                  : undefined
+              }
+              documentPath={
+                pageDocument
+                  ? `/intent/edit/id=${encodeURIComponent(pageDocument._id)};type=${encodeURIComponent(pageDocument._type)}`
+                  : undefined
+              }
             />
             {languages && (
               <LanguageMenu
@@ -268,6 +314,7 @@ export function SitePreviewBar({
             )}
           </div>
           <div className="preview-bar-end">
+            {offline && <LiveStatusIcon setOverflow={setOverflow} />}
             {/* Guests on a shared link can't mint links of their own (the server refuses them). */}
             {data.links && !data.guest && (
               <ShareMenu
@@ -306,6 +353,8 @@ export function SitePreviewBar({
             )}
           </div>
         </div>
+        {offline && <ReconnectProgress />}
+        <LiveStatusAnnouncer status={liveStatus} />
       </Card>
       {signedIn && options.studioConfig && (
         <div style={{position: 'absolute', width: 0, height: 0}}>

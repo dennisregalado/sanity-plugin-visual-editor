@@ -1,23 +1,33 @@
 /**
  * The Visual Editor's page picker, beside the perspective switcher in the middle of the bar, like
- * the page menu in Shopify's theme editor, and drawn like the switcher: a bordered pill with the
- * current page, then a round chevron button. The page shows its document's schema type icon and
+ * the page menu in Shopify's theme editor, and drawn like the switcher (the Studio's
+ * `ReleasesNav`): a bordered pill with the page's 27px round avatar (its type icon), its title
+ * (whose width springs between pages), then a round chevron button. The page shows its document's schema type icon and
  * live preview title (as the Studio previews it), or its path; either opens the bar's search
  * to go to another page.
  */
 import ChevronDownIcon from '@sanity/icons/ChevronDown'
 import DocumentIcon from '@sanity/icons/Document'
 import HomeIcon from '@sanity/icons/Home'
-import {Box, Button, Card, Flex, Text, TextSkeleton} from '@sanity/ui'
+import {Button, Card, TextSkeleton} from '@sanity/ui'
 import {
   type ComponentType,
+  createContext,
   createElement,
   isValidElement,
   type ReactNode,
+  useContext,
   useEffect,
   useState,
 } from 'react'
+import {AnimatedTextWidth, PILL_STYLE} from './PerspectiveMenu'
 import {StudioTooltip} from './StudioTooltip'
+
+/** Opens the bar's search: the pill's avatar, title and chevron all do. */
+const OpenContext = createContext<() => void>(() => {})
+
+/** The title's widest, as the Studio caps a release's (`ReleasesLink`, 180px). */
+const TITLE_MAX_WIDTH = 180
 
 type PreviewModule = {
   useSchema: () => {get: (name: string) => {icon?: unknown; title?: string} | undefined}
@@ -33,25 +43,53 @@ type PreviewModule = {
   }
 }
 
-/** The switcher's label row: a size-1 icon, then the medium size-1 title. */
+/**
+ * The pill's avatar and title: the icon in a 27px round button (`ReleasesToolLink`'s footprint),
+ * then the title as a bleed button (`ReleasesLink`). Both open the search; the chevron is the one
+ * keyboard stop, so they stay out of the tab order.
+ */
 function PageRow({icon, title}: {icon: ReactNode; title: string}) {
+  const open = useContext(OpenContext)
   return (
-    <Flex align="center" gap={2}>
-      <Text size={1}>{icon}</Text>
-      <Text size={1} weight="medium" textOverflow="ellipsis">
-        {title}
-      </Text>
-    </Flex>
+    <>
+      <Button
+        className="preview-bar-oversized"
+        mode="bleed"
+        padding={0}
+        radius="full"
+        tabIndex={-1}
+        aria-hidden
+        onClick={open}
+      >
+        <span className="preview-bar-avatar">{icon}</span>
+      </Button>
+      <AnimatedTextWidth text={title}>
+        <Button
+          mode="bleed"
+          padding={2}
+          radius="full"
+          tabIndex={-1}
+          aria-hidden
+          onClick={open}
+          style={{maxWidth: TITLE_MAX_WIDTH}}
+          text={title}
+        />
+      </AnimatedTextWidth>
+    </>
   )
 }
 
-/** The label row's placeholder while the page's document or its title loads. */
+/** The avatar and title's placeholder while the page's document or its title loads. */
 function PageRowSkeleton() {
   return (
-    <Flex align="center" gap={2}>
-      <TextSkeleton size={1} animated radius={1} style={{width: 13}} />
-      <TextSkeleton size={1} animated radius={1} style={{width: 88}} />
-    </Flex>
+    <>
+      <span className="preview-bar-avatar">
+        <TextSkeleton size={1} animated radius={1} style={{width: 13}} />
+      </span>
+      <span style={{display: 'flex', padding: 8}}>
+        <TextSkeleton size={1} animated radius={1} style={{width: 88}} />
+      </span>
+    </>
   )
 }
 
@@ -132,29 +170,16 @@ export function PagePicker({
       onBlur={() => onHoverChange(false)}
     >
       <StudioTooltip content="Go to page" hotkeys={['Mod', 'K']}>
-        {/* The switcher's `ReleasesNavContainer` pill: 2px padding and gap, -3px block margin. */}
+        {/* The switcher's `ReleasesNavContainer` pill: 2px padding and gap, -4px block margin. */}
         <Card
           border
           radius="full"
           tone="inherit"
           flex="none"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 2,
-            padding: 2,
-            margin: '-3px 0',
-            maxWidth: 260,
-            minWidth: 0,
-          }}
+          className="preview-bar-page"
+          style={{...PILL_STYLE, minWidth: 0}}
         >
-          <Box
-            padding={2}
-            role="button"
-            tabIndex={-1}
-            onClick={onOpen}
-            style={{userSelect: 'none', overflow: 'hidden', minWidth: 0, cursor: 'pointer'}}
-          >
+          <OpenContext.Provider value={onOpen}>
             {preview ??
               (loading ? (
                 <PageRowSkeleton />
@@ -164,8 +189,9 @@ export function PagePicker({
                   title={pageFallbackTitle(path)}
                 />
               ))}
-          </Box>
+          </OpenContext.Provider>
           <Button
+            className="preview-bar-oversized"
             mode="bleed"
             padding={2}
             radius="full"

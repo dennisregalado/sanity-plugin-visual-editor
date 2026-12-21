@@ -939,6 +939,9 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         routerRef.current.navigateUrl({path: homePathRef.current() ?? (basePathRef.current || '/')})
         break
       }
+      case 'sanity-visual-editor:studio-link':
+        routerRef.current.navigateUrl({path: `${basePathRef.current}${message.path}`})
+        break
       // `menu` (overlays need no unclipping here) and `hide` don't apply in the tool.
     }
   }

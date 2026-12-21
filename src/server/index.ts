@@ -462,8 +462,11 @@ export function createPreviewBar(options: PreviewBarOptions) {
   }
 
   /**
-   * GET `?path=`: `{ document: { _id, _type } | null }`, the document the page at `path` shows,
-   * from `pageDocuments`. The ID is the published ID, whatever version the perspective shows.
+   * GET `?path=`: `{ document: { _id, _type, published, draft } | null }`, the document the page
+   * at `path` shows, from `pageDocuments`. The ID is the published ID, whatever version the
+   * perspective shows. `published` (`{ _updatedAt }`) and `draft` (`{ _createdAt, _updatedAt }`)
+   * are those versions' timestamps, or `null` when there is none: the document pane's Published
+   * and Draft chip tooltips.
    */
   async function pageDocument(ctx: PreviewContext): Promise<Response> {
     if (!ctx.previewEnabled || !options.pageDocuments) return status(404, 'Not found')
@@ -480,13 +483,25 @@ export function createPreviewBar(options: PreviewBarOptions) {
       rule.params,
       {tag: 'preview-bar.page-document'},
     )
+    if (!document) return json({document: null})
+    const id = document._id.replace(/^drafts\./, '').replace(/^versions\.[^.]+\./, '')
+    const versions = await rawClient(ctx.client)
+      .fetch<{
+        published: {_updatedAt?: string} | null
+        draft: {_createdAt?: string; _updatedAt?: string} | null
+      }>(
+        `{"published": *[_id == $id][0]{_updatedAt}, "draft": *[_id == $draft][0]{_createdAt, _updatedAt}}`,
+        {id, draft: `drafts.${id}`},
+        {tag: 'preview-bar.page-document-versions'},
+      )
+      .catch(() => ({published: null, draft: null}))
     return json({
-      document: document
-        ? {
-            _id: document._id.replace(/^drafts\./, '').replace(/^versions\.[^.]+\./, ''),
-            _type: document._type,
-          }
-        : null,
+      document: {
+        _id: id,
+        _type: document._type,
+        published: versions.published,
+        draft: versions.draft,
+      },
     })
   }
 

@@ -44,24 +44,28 @@ import {
   useHostOverflow,
   useHostPath,
   useHostRefresh,
-  useLiveStatusToasts,
   type SetOverflow,
   useSearchShortcut,
   useToolEditor,
   type PreviewBarClientOptions,
   type ToolEditorState,
 } from './shell'
+import {
+  LIVE_STATUS_CSS,
+  LiveStatusAnnouncer,
+  LiveStatusIcon,
+  ReconnectProgress,
+  useLiveStatus,
+} from './LiveStatus'
 
-const TOOL_BAR_CSS = `${SHARED_BAR_CSS}
+const TOOL_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
 .visual-editor-bar { container-type: inline-size; }
 .visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
 /* Phones: the perspective pill gives way before the buttons do. */
 .visual-editor-bar-compact .preview-bar-start { flex: 0 1 auto; min-width: 0; }
 .visual-editor-bar-compact .preview-bar-perspective { flex: 0 1 auto !important; min-width: 0; }
-.visual-editor-bar-compact .preview-bar-perspective > :first-child,
-.visual-editor-bar-compact .preview-bar-perspective > :first-child > *,
-.visual-editor-bar-compact .preview-bar-perspective > :first-child > * > :last-child { min-width: 0; }
+.visual-editor-bar-compact .preview-bar-perspective > :nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 @container (min-width: 760px) {
   .visual-editor-bar .preview-bar-layout {
     display: grid;
@@ -94,7 +98,8 @@ export function VisualEditorBar({
 }) {
   const path = useHostPath()
   const position = useContext(BarPositionContext)
-  useLiveStatusToasts()
+  const liveStatus = useLiveStatus()
+  const offline = liveStatus === 'offline'
   const toolEditor = useToolEditor(true, editorState)
   // `undefined` until the tool has looked the page's document up; `null` when it has none.
   const [toolPage, setToolPage] = useState<{id: string; type: string} | null | undefined>(
@@ -325,7 +330,8 @@ export function VisualEditorBar({
       }}
     >
       <Card
-        tone={perspectiveTone(perspective, data.releases)}
+        tone={offline ? 'critical' : perspectiveTone(perspective, data.releases)}
+        data-live-status={liveStatus ?? undefined}
         as="nav"
         aria-label="Visual Editor"
         padding={3}
@@ -369,7 +375,9 @@ export function VisualEditorBar({
               releasesError={data.releasesError}
               perspective={perspective}
               onOpenChange={(open) => setOverflow('perspective', open)}
+              onTooltipChange={(visible) => setOverflow('perspective-avatar', visible)}
               onSelect={switchPerspective}
+              mode="tool"
             />
           </div>
           <div className="preview-bar-center">
@@ -402,6 +410,7 @@ export function VisualEditorBar({
             )}
           </div>
           <div className="preview-bar-end">
+            {offline && <LiveStatusIcon setOverflow={setOverflow} />}
             {data.search && compact && (
               <span style={{display: 'flex'}} {...overflowWhileHovered('page-picker', setOverflow)}>
                 <StudioTooltip content="Go to page" hotkeys={['Mod', 'K']}>
@@ -495,6 +504,8 @@ export function VisualEditorBar({
             )}
           </div>
         </div>
+        {offline && <ReconnectProgress />}
+        <LiveStatusAnnouncer status={liveStatus} />
       </Card>
       {signedIn && (options.studioConfig || native !== undefined) && (
         <div style={{position: 'absolute', width: 0, height: 0}}>

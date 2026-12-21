@@ -200,11 +200,15 @@ test.describe('guest on a shared link', () => {
     await stubLiveTransport(guest.context())
     await guest.goto(new URL(url).pathname)
     await expect(
-      barNav(guest).getByRole('status', {name: `Perspective: ${RELEASE_TITLE}`}),
+      barNav(guest).getByRole('link', {name: `Perspective: ${RELEASE_TITLE}`}),
     ).toBeVisible()
     await isolateBar(guest, target)
-    // The badge stands where the switcher stood, at its height.
-    expect((await perspectiveGroup(guest).boundingBox())?.height).toBe(switcher?.height)
+    // The chip (the document pane's, shorter than the switcher) stands on the switcher's centre line.
+    const chip = await perspectiveGroup(guest).boundingBox()
+    expect(chip && switcher && chip.y + chip.height / 2).toBeCloseTo(
+      switcher ? switcher.y + switcher.height / 2 : NaN,
+      0,
+    )
     await parkPointer(guest)
     await expect(perspectiveGroup(guest)).toHaveScreenshot('bar-guest-perspective.png')
     await expect(actionsGroup(guest)).toHaveScreenshot('bar-guest-actions.png')

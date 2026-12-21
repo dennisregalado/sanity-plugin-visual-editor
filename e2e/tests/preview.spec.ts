@@ -177,12 +177,12 @@ test.describe('short preview links', () => {
     await visitor.goto(link.pathname)
     await expect(visitor).toHaveURL('/')
     await expect(heading(visitor)).toHaveText(HEADINGS.release)
-    // The recipient sees the perspective as a badge they can't change, in the editor's tone, and
-    // no share menu.
+    // The recipient sees the perspective as the document pane's version chip, which they can't
+    // change: it links to the release in the Studio. In the editor's tone, and no share menu.
     const guestNav = barNav(visitor)
-    await expect(
-      guestNav.getByRole('status', {name: `Perspective: ${RELEASE_TITLE}`}),
-    ).toBeVisible()
+    const chip = guestNav.getByRole('link', {name: `Perspective: ${RELEASE_TITLE}`})
+    await expect(chip).toBeVisible()
+    await expect(chip).toHaveAttribute('href', new RegExp(`/releases/${RELEASE_ID}\\?`))
     await expect(guestNav.getByRole('button', {name: /^Perspective:/})).toHaveCount(0)
     await expect(guestNav.getByRole('button', {name: 'Share preview'})).toHaveCount(0)
     const editorTone = await nav.evaluate((element) => getComputedStyle(element).backgroundColor)

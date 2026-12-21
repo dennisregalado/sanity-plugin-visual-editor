@@ -528,6 +528,7 @@ export function PerspectiveMenu({
       // The pane's chip says "Draft" where the navbar says "Drafts".
       text: selectedLayer.kind === 'drafts' ? 'Draft' : selectedLayer.title,
       style: {flex: 'none', maxWidth: 220},
+      'aria-label': `Perspective: ${selectedLayer.kind === 'drafts' ? 'Draft' : selectedLayer.title}`,
     }
     const params = studioPerspectiveParams(perspective, releases).toString()
     const target = releaseId
@@ -540,7 +541,6 @@ export function PerspectiveMenu({
         {...chipProps}
         as="div"
         role="status"
-        aria-label={`Perspective: ${selectedLayer.title}`}
         style={{...chipProps.style, cursor: 'default'}}
       />
     )
@@ -727,7 +727,8 @@ export function PerspectiveMenu({
             padding={2}
             radius="full"
             iconRight={ChevronDownIcon}
-            aria-label="Open releases"
+            // The Studio's says "Open releases"; this one names the perspective it switches.
+            aria-label={`Perspective: ${selectedLayer.title}`}
           />
         }
         menu={

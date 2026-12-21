@@ -200,7 +200,7 @@ test.describe('guest on a shared link', () => {
     await stubLiveTransport(guest.context())
     await guest.goto(new URL(url).pathname)
     await expect(
-      barNav(guest).getByRole('status', {name: `Perspective: ${RELEASE_TITLE}`}),
+      barNav(guest).getByRole('link', {name: `Perspective: ${RELEASE_TITLE}`}),
     ).toBeVisible()
     await isolateBar(guest, target)
     // The badge stands where the switcher stood, at its height.

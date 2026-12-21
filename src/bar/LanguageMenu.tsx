@@ -9,7 +9,7 @@ import SearchIcon from '@sanity/icons/Search'
 import TranslateIcon from '@sanity/icons/Translate'
 import {Box, Button, Card, Flex, Text, TextInput} from '@sanity/ui'
 import {Menu, MenuButton, MenuItem} from '@sanity/ui/menu'
-import {type CSSProperties, useEffect, useState} from 'react'
+import {useEffect, useState} from 'react'
 import {
   countryFlag,
   languageOfPath,
@@ -17,6 +17,7 @@ import {
   swapLanguagePrefix,
 } from '../core/languages'
 import {useBarPlacement} from './context'
+import {AnimatedTextWidth, PILL_STYLE} from './PerspectiveMenu'
 import {StudioTooltip} from './StudioTooltip'
 
 /** The emoji for a market without a flag. */
@@ -130,14 +131,6 @@ export function marketMatches(language: PreviewBarLanguage, query: string): bool
 /** The searchable list's height cap: five rows and half of the sixth, so it reads as scrollable. */
 const MARKET_LIST_MAX_HEIGHT = 206
 
-const PILL_STYLE: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 2,
-  padding: 2,
-  margin: '-3px 0',
-}
-
 export function LanguageMenu({
   basePath,
   languages,
@@ -211,14 +204,18 @@ export function LanguageMenu({
         className="preview-bar-market"
         style={PILL_STYLE}
       >
-        <Box padding={2} style={{userSelect: 'none'}}>
-          <Flex align="center" gap={2}>
-            <Emoji>{marketEmoji(shown)}</Emoji>
-            <Text size={1} weight="medium">
+        {/* The perspective pill's layout: a 27px round avatar (the flag), the label (its width
+            springs between markets), then the chevron. */}
+        <span className="preview-bar-avatar" aria-hidden>
+          {marketEmoji(shown)}
+        </span>
+        <AnimatedTextWidth text={marketCode(shown)}>
+          <Box padding={2} style={{userSelect: 'none', overflow: 'hidden'}}>
+            <Text size={1} weight="medium" as="div">
               {marketCode(shown)}
             </Text>
-          </Flex>
-        </Box>
+          </Box>
+        </AnimatedTextWidth>
         <MenuButton
           id="preview-bar-market"
           onOpen={() => onOpenChange(true)}
@@ -237,6 +234,7 @@ export function LanguageMenu({
           }}
           button={
             <Button
+              className="preview-bar-oversized"
               mode="bleed"
               padding={2}
               radius="full"

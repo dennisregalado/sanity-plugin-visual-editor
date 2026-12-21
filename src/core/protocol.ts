@@ -143,6 +143,12 @@ export type PreviewBarMessage =
   | {type: 'sanity-visual-editor:set-perspective'; selection: PreviewBarSelection}
   /** Bar → Visual Editor tool: the logo was clicked; go to the Studio (its router, no reload). */
   | {type: 'sanity-visual-editor:studio-home'}
+  /**
+   * Bar → Visual Editor tool: a Studio link in the bar was clicked (the perspective's release or
+   * the releases tool). `path` is under the workspace, e.g. `/releases/<id>?perspective=<id>`;
+   * the tool opens it through the Studio's router, no reload.
+   */
+  | {type: 'sanity-visual-editor:studio-link'; path: string}
   /** Site framed by the Visual Editor tool → tool: its path and query, on load and navigation. */
   | {type: 'sanity-visual-editor:frame-path'; path: string}
   /**
@@ -178,7 +184,7 @@ export type PreviewBarMessage =
   /**
    * Host → bar: how the storefront is following the preview hub. `connected` is a WebSocket;
    * `polling` is the degraded long-poll fallback; `offline` means live updates are paused while
-   * retrying. The bar shows a toast on `polling` / `offline` (and on recovery to `connected`).
+   * retrying. The bar turns critical while `offline`, with a looping reconnect bar, and announces recovery.
    */
   | {type: 'sanity-visual-editor:live-status'; status: 'connected' | 'polling' | 'offline'}
 
@@ -236,6 +242,8 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
             typeof (data.document as Record<string, unknown>).id === 'string' &&
             typeof (data.document as Record<string, unknown>).type === 'string'))
       )
+    case 'sanity-visual-editor:studio-link':
+      return 'path' in data && typeof data.path === 'string' && data.path.startsWith('/')
     case 'sanity-visual-editor:open-document':
       return 'document' in data && isDocument(data.document)
     case 'sanity-visual-editor:editor-state':

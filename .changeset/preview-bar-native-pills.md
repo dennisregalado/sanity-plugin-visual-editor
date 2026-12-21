@@ -1,0 +1,7 @@
+---
+'sanity-plugin-visual-editor': minor
+---
+
+The preview bar shows a lost connection to the preview hub on the bar itself instead of in a toast, which the bar's frame clipped: the bar turns to the critical tone, an error icon explains it, and the toast's progress strip runs along the bar's outer edge while it reconnects. A screen reader hears the change, and "Live updates restored" when it comes back.
+
+The perspective switcher, the market switcher and the page picker now match the Studio's own releases control (sanity 7.1) in size, spacing, tooltips and the width animation when the label changes. The avatar opens the releases tool ("View scheduling") and a release's title opens that release. The perspective menu follows the Studio's too: a section per release type, the stack line in the row's colours, the hide-release eye on hover for every unlocked release in the stack, a lock on scheduled releases, and "Nothing matches" while filtering.

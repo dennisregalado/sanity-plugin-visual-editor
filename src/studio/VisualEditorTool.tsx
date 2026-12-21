@@ -903,6 +903,9 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         // The workspace's root, through the Studio's router (its default tool), no reload.
         routerRef.current.navigateUrl({path: basePathRef.current || '/'})
         break
+      case 'sanity-visual-editor:studio-link':
+        routerRef.current.navigateUrl({path: `${basePathRef.current}${message.path}`})
+        break
       // `menu` (overlays need no unclipping here) and `hide` don't apply in the tool.
     }
   }

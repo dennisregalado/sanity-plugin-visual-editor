@@ -4,7 +4,7 @@ import SearchIcon from '@sanity/icons/Search'
 import {Flex, ThemeProvider, usePrefersDark} from '@sanity/ui'
 import {Button} from '@sanity/ui'
 import {buildTheme} from '@sanity/ui/theme'
-import {ToastProvider, useToast} from '@sanity/ui/toast'
+import {ToastProvider} from '@sanity/ui/toast'
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {createRefreshWaiter} from './refresh'
 import type {PreviewBarData} from '../core/data'
@@ -80,6 +80,32 @@ export const SHARED_BAR_CSS = `
 .preview-bar-pane-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background-color 0.1s; }
 .preview-bar-pane-resizer[data-side="left"]::after { left: auto; right: 0; }
 .preview-bar-pane-resizer:hover::after, .preview-bar-pane-resizer[data-active]::after, .preview-bar-pane-resizer:focus-visible::after { background: var(--card-focus-ring-color, #556bfc); }
+/* The perspective pill: ReleasesNavContainer and oversizedButtonStyle (sanity@7.1). */
+.preview-bar-perspective, .preview-bar-market, .preview-bar-page { position: relative; }
+.preview-bar-perspective a:hover, .preview-bar-perspective button:hover, .preview-bar-market button:hover, .preview-bar-page button:hover { position: relative; z-index: 2; }
+.preview-bar-oversized { position: relative; cursor: default; }
+.preview-bar-oversized::before { content: ''; position: absolute; display: block; inset: -4px; border-radius: 9999px; }
+.preview-bar-avatar-icon { display: block !important; width: 25px !important; height: 25px !important; font-size: 25px !important; margin: -7px !important; }
+/* A round 27px avatar that is not a link (the market's flag): the avatar button's footprint. */
+/* The perspective menu: ToggleLayerButton (shown on the row under the pointer or with focus, or
+   while its layer is hidden), IconWrapperBox and the sticky top and bottom sections. */
+/* The eye keeps the row's colours, also while the pointer is on it: Sanity UI's own button hover
+   rule is more specific than a class, so this one overrides it. */
+.preview-bar-layer-toggle, .preview-bar-layer-toggle:hover, .preview-bar-layer-toggle:active { --card-fg-color: inherit !important; --card-icon-color: inherit !important; --card-bg-color: inherit !important; background-color: inherit !important; }
+.preview-bar-layer-toggle { opacity: 0; }
+[data-ui="MenuItem"]:hover .preview-bar-layer-toggle, [data-ui="MenuItem"]:focus-visible .preview-bar-layer-toggle, .preview-bar-layer-toggle[data-visible] { opacity: 1; }
+.preview-bar-layer-icon { position: relative; z-index: 2; border-radius: 50%; }
+.preview-bar-layer-icon svg { background-color: var(--card-bg-color); }
+.preview-bar-menu-top, .preview-bar-menu-bottom { position: sticky; z-index: 3; background: var(--card-bg-color); }
+.preview-bar-menu-top { top: 0; }
+.preview-bar-menu-bottom { bottom: 0; }
+.preview-bar-avatar { display: flex; align-items: center; justify-content: center; width: 27px; height: 27px; flex: none; font-size: 15px; line-height: 1; user-select: none; }
+/* A schema type's icon that is an element (an emoji in a \`Text\`): centred on the box, without
+   the text's trim, baseline shift or line height. */
+.preview-bar-avatar > :not(svg) { margin: 0 !important; padding: 0 !important; transform: none !important; line-height: 1 !important; height: auto !important; font-size: 15px !important; }
+.preview-bar-avatar > :not(svg)::before, .preview-bar-avatar > :not(svg)::after { display: none !important; }
+/* A schema type's icon in the avatar: Sanity UI's size-1 icon (21px). */
+.preview-bar-avatar > svg:not(.preview-bar-avatar-icon) { display: block; width: 21px; height: 21px; flex: none; color: var(--card-icon-color); }
 @keyframes preview-bar-spin { to { transform: rotate(360deg); } }
 .preview-bar-spinner { animation: preview-bar-spin 0.6s linear infinite; }
 `
@@ -143,42 +169,6 @@ export function useHostPath() {
   }, [])
 
   return path
-}
-
-const LIVE_STATUS_TOAST_ID = 'sanity-visual-editor:live-status'
-
-export function useLiveStatusToasts() {
-  const toast = useToast()
-  const previous = useRef<'connected' | 'polling' | 'offline' | null>(null)
-
-  useEffect(() => {
-    return host.subscribe((message) => {
-      if (message.type !== 'sanity-visual-editor:live-status') return
-      const {status} = message
-      const prior = previous.current
-      previous.current = status
-      if (status === 'offline') {
-        toast.push({
-          id: LIVE_STATUS_TOAST_ID,
-          status: 'error',
-          title: 'Live updates paused',
-          description: "Can't reach the preview hub. Retrying…",
-          closable: true,
-          duration: 10_000,
-        })
-        return
-      }
-      // Polling still delivers live updates (and is all Vite dev has), so only an outage is news.
-      if (prior === 'offline') {
-        toast.push({
-          id: LIVE_STATUS_TOAST_ID,
-          status: 'success',
-          title: 'Live updates restored',
-          duration: 2_500,
-        })
-      }
-    })
-  }, [toast])
 }
 
 /**

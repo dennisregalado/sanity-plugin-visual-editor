@@ -4,13 +4,16 @@
 // `ReleasesMenu`, `ReleaseTypeMenuSection`, `ReleasesMenuItem` and `ReleaseAvatar`; behaviour (which layers show, how they stack, when the eye
 // toggle appears) follows `ReleasesList`, with the shared rules in `$sanity/perspective`.
 import AddIcon from '@sanity/icons/Add'
+import BoltIcon from '@sanity/icons/Bolt'
 import CalendarIcon from '@sanity/icons/Calendar'
 import ChevronDownIcon from '@sanity/icons/ChevronDown'
+import ClockIcon from '@sanity/icons/Clock'
+import DotIcon from '@sanity/icons/Dot'
 import EyeClosedIcon from '@sanity/icons/EyeClosed'
 import EyeOpenIcon from '@sanity/icons/EyeOpen'
 import LockIcon from '@sanity/icons/Lock'
 import SearchIcon from '@sanity/icons/Search'
-import {Box, Button, Card, Flex, Label, Text, TextInput} from '@sanity/ui'
+import {Box, Button, Card, Flex, Label, Text, TextInput, type ButtonTone} from '@sanity/ui'
 import {Menu, MenuButton, MenuItem} from '@sanity/ui/menu'
 import {motion} from 'motion/react'
 import {
@@ -87,8 +90,8 @@ export type PerspectiveMenuProps = {
    */
   mode?: 'site' | 'tool'
   /**
-   * Shows the current perspective as a badge with no menu: for guests on a shared preview link,
-   * who see the page in the perspective it was shared in.
+   * Shows the current perspective as the document pane's version chip, with no menu: for guests
+   * on a shared preview link, who see the page in the perspective it was shared in.
    */
   readOnly?: boolean
 }
@@ -231,6 +234,35 @@ function AvatarIcon({layer}: {layer: Layer}) {
   if (type === 'asap') return <BoltSmallIcon {...props} />
   if (type === 'scheduled') return <ClockSmallIcon {...props} />
   return <UnknownSmallIcon {...props} />
+}
+
+/** `ReleaseAvatarIcon` at its default size: a dot for Published, Drafts and Undecided. */
+function ChipIcon({layer}: {layer: Layer}) {
+  const color = `var(--card-badge-${layerTone(layer)}-icon-color)`
+  const style = {'--card-icon-color': color, color} as CSSProperties
+  const type = layer.kind === 'release' ? layer.release.metadata.releaseType : undefined
+  if (type === 'asap') return <BoltIcon style={style} />
+  if (type === 'scheduled') return <ClockIcon style={style} />
+  return <DotIcon style={style} />
+}
+
+/** The document pane's `TooltipContent` for a release chip; none for Published or Drafts. */
+function chipTooltip(layer: Layer) {
+  if (layer.kind !== 'release') return null
+  const {release} = layer
+  if (release.state === 'archived') return 'This release is archived and cannot be edited.'
+  switch (release.metadata.releaseType) {
+    case 'asap':
+      return 'As soon as possible'
+    case 'scheduled': {
+      const at = release.publishAt || release.metadata.intendedPublishAt
+      if (!at) return null
+      const date = formatPublishDate(at)
+      return release.state === 'active' ? `Intended for ${date}` : `Scheduled for ${date}`
+    }
+    default:
+      return 'Undecided'
+  }
 }
 
 /** `ReleasesNavContainer`'s layout: 2px padding and gap, a -4px block margin. */
@@ -438,23 +470,53 @@ export function PerspectiveMenu({
   )
 
   if (readOnly) {
-    // The same pill, without the links or the chevron menu.
+    // The document pane's `VersionChip` (`Chip`): a round bleed button, 8px around the icon and
+    // 12px after the title, in the perspective's tone, bordered, tinted only on hover. A release opens in the Studio; Published and Drafts have nowhere to go.
+    const tooltip = chipTooltip(selectedLayer)
+    const chipProps = {
+      mode: 'bleed' as const,
+      // Drafts' chip is in the default tone; only its dot is amber.
+      tone: (selectedLayer.kind === 'drafts' ? 'default' : layerTone(selectedLayer)) as ButtonTone,
+      paddingY: 2,
+      paddingLeft: 2,
+      paddingRight: 3,
+      gap: 2,
+      radius: 'full' as const,
+      icon: <ChipIcon layer={selectedLayer} />,
+      text: selectedLayer.title,
+      style: {flex: 'none', maxWidth: 220},
+    }
+    const chip = releaseId ? (
+      <Button
+        {...chipProps}
+        {...studioLinkProps(
+          studioPath,
+          `/releases/${encodeURIComponent(releaseId)}?${studioPerspectiveParams(perspective, releases)}`,
+          mode,
+        )}
+      />
+    ) : (
+      <Button
+        {...chipProps}
+        as="div"
+        role="status"
+        aria-label={`Perspective: ${selectedLayer.title}`}
+        style={{...chipProps.style, cursor: 'default'}}
+      />
+    )
+    // `ChipButtonContainer`: carries the bar's border colour into the button, which draws it.
+    const bordered = <span className="preview-bar-chip">{chip}</span>
+    if (!tooltip) return bordered
     return (
-      <StudioTooltip content={`This preview link shows ${selectedLayer.title}`}>
-        <Card
-          border
-          radius="full"
-          tone="inherit"
-          flex="none"
-          role="status"
-          aria-label={`Perspective: ${selectedLayer.title}`}
-          className="preview-bar-perspective"
-          style={PILL_STYLE}
-        >
-          {avatar}
-          {label}
-        </Card>
-      </StudioTooltip>
+      <span
+        style={{display: 'flex'}}
+        onMouseEnter={() => onTooltipChange?.(true)}
+        onMouseLeave={() => onTooltipChange?.(false)}
+        onFocus={() => onTooltipChange?.(true)}
+        onBlur={() => onTooltipChange?.(false)}
+      >
+        <StudioTooltip content={tooltip}>{bordered}</StudioTooltip>
+      </span>
     )
   }
 

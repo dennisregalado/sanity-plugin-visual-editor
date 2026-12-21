@@ -99,6 +99,9 @@ export const SHARED_BAR_CSS = `
 .preview-bar-menu-top, .preview-bar-menu-bottom { position: sticky; z-index: 3; background: var(--card-bg-color); }
 .preview-bar-menu-top { top: 0; }
 .preview-bar-menu-bottom { bottom: 0; }
+/* The guest's perspective chip: VersionChip's ChipButtonContainer and ChipButton. */
+.preview-bar-chip { display: inline-flex; flex: none; --border-color: var(--card-border-color); }
+.preview-bar-chip > [data-ui="Button"] { --card-border-color: var(--border-color); transition: none; }
 .preview-bar-avatar { display: flex; align-items: center; justify-content: center; width: 27px; height: 27px; flex: none; font-size: 15px; line-height: 1; user-select: none; }
 /* A schema type's icon that is an element (an emoji in a \`Text\`): centred on the box, without
    the text's trim, baseline shift or line height. */

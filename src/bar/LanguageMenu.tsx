@@ -127,8 +127,8 @@ export function marketMatches(language: PreviewBarLanguage, query: string): bool
   )
 }
 
-/** The searchable list's height cap: about eight rows and a half, so it reads as scrollable. */
-const MARKET_LIST_MAX_HEIGHT = 380
+/** The searchable list's height cap: five rows and half of the sixth, so it reads as scrollable. */
+const MARKET_LIST_MAX_HEIGHT = 206
 
 const PILL_STYLE: CSSProperties = {
   display: 'flex',
@@ -260,7 +260,7 @@ export function LanguageMenu({
                     onKeyDown={(event) => event.stopPropagation()}
                   />
                 </Box>
-                {/* Only the list scrolls, so the search field stays put; about eight rows show.
+                {/* Only the list scrolls, so the search field stays put; about five rows show.
                     The cap is on a block box: on the flex column itself the rows would shrink. */}
                 <Box style={{maxHeight: MARKET_LIST_MAX_HEIGHT, overflowY: 'auto'}}>
                   <Flex direction="column" gap={1} padding={1}>

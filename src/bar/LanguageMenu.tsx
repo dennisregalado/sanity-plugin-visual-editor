@@ -225,29 +225,25 @@ export function LanguageMenu({
           }
         />
       </Card>
-      {/* The page's language: a badge, like the perspective switcher's read-only pill. */}
+      {/* The page's language: plain, muted text, so the picker stays the one control. */}
       <StudioTooltip content={`Language: ${shown.title}`}>
-        <Card
-          border
-          radius="full"
-          tone="inherit"
+        <Box
           flex="none"
+          padding={2}
           role="status"
           aria-label={`Language: ${shown.title}`}
           className="preview-bar-language"
-          style={PILL_STYLE}
+          style={{userSelect: 'none'}}
         >
-          <Box padding={2} style={{userSelect: 'none'}}>
-            <Flex align="center" gap={2}>
-              <Text size={1}>
-                <TranslateIcon />
-              </Text>
-              <Text size={1} weight="medium">
-                {languageCode(shown)}
-              </Text>
-            </Flex>
-          </Box>
-        </Card>
+          <Flex align="center" gap={2}>
+            <Text size={1} muted>
+              <TranslateIcon />
+            </Text>
+            <Text size={1} muted weight="medium">
+              {languageCode(shown)}
+            </Text>
+          </Flex>
+        </Box>
       </StudioTooltip>
     </Flex>
   )

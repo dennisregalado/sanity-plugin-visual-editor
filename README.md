@@ -687,7 +687,7 @@ Deploy the hub Worker from step 7 of the SvelteKit guide and bind it as `PREVIEW
 
 ## Sites in several languages
 
-With one page per language (`/about`, `/fr/a-propos`), pass `localization` to the server config and the bar gets a market picker beside the page picker, as in Shopify's theme editor. The picker is a pill like the perspective switcher, showing the page's market as its country's flag and code (`🇫🇷 FR`). A badge beside it shows the page's language (`FR`). Picking a market opens the current page in its language. Flags are emoji, so nothing is loaded for them. A market's country is its `country`, or else the country of its flag `icon` (`🇫🇷` → `FR`). A market with neither shows 🌐 and its language code. It works the same on every framework: the option is the server's, and the bar reads it from the bar's data (the Visual Editor tool's bar asks `<basePath>/language`).
+With one page per language (`/about`, `/fr/a-propos`), pass `localization` to the server config and the bar gets a market picker beside the page picker, as in Shopify's theme editor. The picker is a pill like the perspective switcher, showing the page's market as its country's flag and code (`🇫🇷 FR`). Beside it, plain and muted, is the page's language (translate icon and `FR`). Picking a market opens the current page in its language. Flags are emoji, so nothing is loaded for them. A market's country is its `country`, or else the country of its flag `icon` (`🇫🇷` → `FR`). A market with neither shows 🌐 and its language code. It works the same on every framework: the option is the server's, and the bar reads it from the bar's data (the Visual Editor tool's bar asks `<basePath>/language`).
 
 ```ts
 import {marketsLocalization} from 'sanity-plugin-markets/core'

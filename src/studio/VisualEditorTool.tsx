@@ -44,7 +44,7 @@ import {
   DocumentPane,
   StructureToolProvider,
 } from 'sanity/_dangerously_use_private_internals_that_do_not_follow_semver/structure'
-import {PaneRouterContext, PresentationDocumentContext} from 'sanity/_singletons'
+import {PaneRouterContext, PresentationDocumentContext, WorkspaceContext} from 'sanity/_singletons'
 import {useRouter} from 'sanity/router'
 import {PaneLayout} from 'sanity/structure'
 import {
@@ -53,9 +53,11 @@ import {
   type ReplaceRequest,
   type StructureModule,
 } from '../bar/DocumentPanel'
+import {useBarLanguages} from '../bar/LanguageMenu'
 import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
 import {studioModule} from '../bar/studio-module'
 import type {MoreMenuOptions} from '../bar/shell'
+import {paneWorkspaceFor} from './pane-workspace'
 import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
 import {firstDocumentLocation, type VisualEditorLocations} from './locations'
@@ -417,7 +419,8 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const origin = window.location.origin
 
   const router = useRouter()
-  const {basePath} = useWorkspace()
+  const workspace = useWorkspace()
+  const {basePath} = workspace
   const basePathRef = useRef(basePath)
   basePathRef.current = basePath
   const routerRef = useRef(router)
@@ -434,12 +437,24 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   }, [])
 
   // The bar's data, from the Studio: it renders with the tool.
-  const barData = useStudioBarData({
+  const studioBarData = useStudioBarData({
     barPath,
     visualEditorTool: tool.name || DEFAULT_VISUAL_EDITOR_TOOL,
     links: options.links ?? true,
     searchTypes: options.searchTypes,
   })
+  // The site's languages, asked here rather than by the bar: with them, the bar's market picker
+  // takes the place of the document header's language filter (`paneWorkspace`).
+  const barLanguages = useBarLanguages(studioBarData.basePath, undefined)
+  const barData = useMemo(
+    () => ({...studioBarData, languages: barLanguages}),
+    [studioBarData, barLanguages],
+  )
+  // Without the document header's language filter while the bar has the market picker
+  const paneWorkspace = useMemo(
+    () => paneWorkspaceFor(workspace, barLanguages),
+    [workspace, barLanguages],
+  )
 
   // Perspective, both ways: the bar's switches move the Studio's sticky params; the Studio's own
   // switches (the pane's chips, the navbar menu) go to the bar, which stores them and refreshes.
@@ -1085,15 +1100,17 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
           {!narrow && <PaneResizer width={paneWidth} side="right" resize={paneResize} />}
           {paneOpen ? (
             <PresentationDocumentContext.Provider value={NO_LOCATIONS as never}>
-              <DocumentPanel
-                structure={structure}
-                stack={stack}
-                onChange={changeStack}
-                onReplace={replaceEntry}
-                onIntent={onIntent}
-                onFocusPath={reportFocus}
-                fallback={<PaneSkeleton />}
-              />
+              <WorkspaceContext.Provider value={paneWorkspace}>
+                <DocumentPanel
+                  structure={structure}
+                  stack={stack}
+                  onChange={changeStack}
+                  onReplace={replaceEntry}
+                  onIntent={onIntent}
+                  onFocusPath={reportFocus}
+                  fallback={<PaneSkeleton />}
+                />
+              </WorkspaceContext.Provider>
             </PresentationDocumentContext.Provider>
           ) : (
             <PaneSkeleton />

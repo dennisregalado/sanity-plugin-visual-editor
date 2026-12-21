@@ -9,6 +9,7 @@ import {
   swapLanguagePrefix,
 } from '../src/core/languages'
 import {RELEASES_QUERY} from '../src/core/perspective'
+import {MARKET_SEARCH_THRESHOLD, marketMatches} from '../src/bar/LanguageMenu'
 import {createPreviewBar, type PreviewClient, type PreviewContext} from '../src/server'
 
 const localization = {
@@ -169,5 +170,23 @@ describe('the language endpoint', () => {
     const plain = createPreviewBar({brand: {title: 'Acme'}})
     expect((await plain.loadBar(context('')))?.languages).toBeNull()
     expect((await plain.language(context(''))).status).toBe(404)
+  })
+})
+
+describe('market search', () => {
+  const brazil = {id: 'pt-br', title: 'Portuguese', icon: '🇧🇷', country: 'BR', prefix: '/pt-br'}
+  const world = {id: 'eo', title: 'Esperanto', prefix: '/eo'}
+
+  test('shows past three markets', () => {
+    expect(MARKET_SEARCH_THRESHOLD).toBe(3)
+  })
+
+  test("matches a country's name or code, or a language's name or code, ignoring case", () => {
+    for (const query of ['braz', 'BR', 'portug', 'pt-', '  Brazil ', '']) {
+      expect(marketMatches(brazil, query)).toBe(true)
+    }
+    expect(marketMatches(brazil, 'france')).toBe(false)
+    expect(marketMatches(world, 'esper')).toBe(true)
+    expect(marketMatches(world, 'br')).toBe(false)
   })
 })

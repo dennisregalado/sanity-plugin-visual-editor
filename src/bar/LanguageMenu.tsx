@@ -5,8 +5,9 @@
  * emoji, so nothing is loaded for them. Shown only for a site with `localization`.
  */
 import ChevronDownIcon from '@sanity/icons/ChevronDown'
+import SearchIcon from '@sanity/icons/Search'
 import TranslateIcon from '@sanity/icons/Translate'
-import {Box, Button, Card, Flex, Text} from '@sanity/ui'
+import {Box, Button, Card, Flex, Text, TextInput} from '@sanity/ui'
 import {Menu, MenuButton, MenuItem} from '@sanity/ui/menu'
 import {type CSSProperties, useEffect, useState} from 'react'
 import {
@@ -114,6 +115,18 @@ async function pathInLanguage(
 }
 
 /** The perspective switcher's pill: a bordered round card, 2px padding and gap, -3px margin. */
+/** More markets than this, and the picker gets a search field, like the perspective switcher's. */
+export const MARKET_SEARCH_THRESHOLD = 3
+
+/** Whether a market matches a search: its country's name or code, or its language's name or code. */
+export function marketMatches(language: PreviewBarLanguage, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [marketName(language), language.country, language.title, language.id].some((text) =>
+    text?.toLowerCase().includes(q),
+  )
+}
+
 const PILL_STYLE: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -139,6 +152,11 @@ export function LanguageMenu({
 }) {
   const place = useBarPlacement()
   const [pending, setPending] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
+  const searchable = languages.length > MARKET_SEARCH_THRESHOLD
+  const visible = searchable
+    ? languages.filter((language) => marketMatches(language, filter))
+    : languages
   const current = languageOfPath(path ?? '/', languages) ?? languages[0]
   // The page changed: the switch is done
   useEffect(() => setPending(null), [path])
@@ -148,6 +166,28 @@ export function LanguageMenu({
     setPending(language.id)
     onNavigate(await pathInLanguage(basePath, path, language, languages))
   }
+
+  const renderMarket = (language: PreviewBarLanguage) => (
+    <MenuItem
+      key={language.id}
+      paddingX={3}
+      paddingY={3}
+      selected={language.id === current.id}
+      onClick={() => void select(language)}
+    >
+      <Flex align="center" gap={3}>
+        <Emoji>{marketEmoji(language)}</Emoji>
+        <Box flex={1} style={{minWidth: 0}}>
+          <Text size={1} weight="medium" textOverflow="ellipsis">
+            {marketName(language)}
+          </Text>
+        </Box>
+        <Text size={1} muted>
+          {languageCode(language)}
+        </Text>
+      </Flex>
+    </MenuItem>
+  )
 
   const shown = languages.find((language) => language.id === pending) ?? current
   return (
@@ -179,7 +219,10 @@ export function LanguageMenu({
         <MenuButton
           id="preview-bar-market"
           onOpen={() => onOpenChange(true)}
-          onClose={() => onOpenChange(false)}
+          onClose={() => {
+            setFilter('')
+            onOpenChange(false)
+          }}
           popover={{
             animate: true,
             placement: place('top-start'),
@@ -199,29 +242,37 @@ export function LanguageMenu({
             />
           }
           menu={
-            <Menu padding={1} style={{minWidth: 220}}>
-              {languages.map((language) => (
-                <MenuItem
-                  key={language.id}
-                  paddingX={3}
-                  paddingY={3}
-                  selected={language.id === current.id}
-                  onClick={() => void select(language)}
-                >
-                  <Flex align="center" gap={3}>
-                    <Emoji>{marketEmoji(language)}</Emoji>
-                    <Box flex={1} style={{minWidth: 0}}>
-                      <Text size={1} weight="medium" textOverflow="ellipsis">
-                        {marketName(language)}
+            searchable ? (
+              // The perspective switcher's menu: a search field over the list, at a fixed width
+              <Menu padding={0} style={{width: 280, maxWidth: 'calc(100vw - 16px)'}}>
+                <Box padding={2} style={{borderBottom: '1px solid var(--card-border-color)'}}>
+                  <TextInput
+                    fontSize={1}
+                    radius={2}
+                    icon={SearchIcon}
+                    placeholder="Find a market"
+                    aria-label="Find a market"
+                    value={filter}
+                    onChange={(event) => setFilter(event.currentTarget.value)}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  />
+                </Box>
+                <Flex direction="column" gap={1} padding={1}>
+                  {visible.map(renderMarket)}
+                  {visible.length === 0 && (
+                    <Box padding={3}>
+                      <Text size={1} muted>
+                        No markets match
                       </Text>
                     </Box>
-                    <Text size={1} muted>
-                      {languageCode(language)}
-                    </Text>
-                  </Flex>
-                </MenuItem>
-              ))}
-            </Menu>
+                  )}
+                </Flex>
+              </Menu>
+            ) : (
+              <Menu padding={1} style={{minWidth: 220}}>
+                {languages.map(renderMarket)}
+              </Menu>
+            )
           }
         />
       </Card>

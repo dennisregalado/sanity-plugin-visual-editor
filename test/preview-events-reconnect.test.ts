@@ -1,5 +1,10 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
-import {subscribePreviewEvents, type PreviewLiveStatus} from '../src/host/preview-events'
+import {
+  createHiddenSignal,
+  HIDDEN_PAUSE_MS,
+  subscribePreviewEvents,
+  type PreviewLiveStatus,
+} from '../src/host/preview-events'
 
 class FakeWebSocket {
   static OPEN = 1
@@ -438,5 +443,120 @@ describe('subscribePreviewEvents: credentials', () => {
     expect(sockets().every((socket) => socket.closed)).toBe(true)
     expect(statuses).toEqual(['polling'])
     stop()
+  })
+})
+
+/** The hub answers every ping, so only a pause can close the socket. */
+function answerPings(socket: FakeWebSocket) {
+  socket.send = (data: string) => {
+    socket.sent.push(data)
+    if (data === 'ping') queueMicrotask(() => socket.message('pong'))
+  }
+}
+
+describe('subscribePreviewEvents: hidden pages let the connection go', () => {
+  const hide = () => {
+    Object.assign(document, {visibilityState: 'hidden'})
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const show = () => {
+    Object.assign(document, {visibilityState: 'visible'})
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  test('hidden a minute, the socket closes and stays closed; shown, it reconnects from its cursor', async () => {
+    installFetch()
+    const {changes, stop} = subscribe()
+    sockets()[0]!.open()
+    answerPings(sockets()[0]!)
+    sockets()[0]!.message({cursor: 'c1', events: []})
+    hide()
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS - 1)
+    expect(sockets()[0]!.closed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sockets()[0]!.closed).toBe(true)
+    // Nothing reconnects or polls while hidden.
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(sockets()).toHaveLength(1)
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled()
+
+    show()
+    expect(sockets()).toHaveLength(2)
+    expect(new URL(lastSocket().url).searchParams.get('after')).toBe('c1')
+    // The changes made meanwhile arrive on the new socket.
+    lastSocket().open()
+    lastSocket().message({cursor: 'c2', events: [{keys: ['k1']}]})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(changes).toEqual([['k1']])
+    stop()
+  })
+
+  test('shown again within the minute, the socket stays', async () => {
+    installFetch()
+    const {stop} = subscribe()
+    sockets()[0]!.open()
+    answerPings(sockets()[0]!)
+    hide()
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS / 2)
+    show()
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS)
+    expect(sockets()).toHaveLength(1)
+    expect(sockets()[0]!.closed).toBe(false)
+    stop()
+  })
+
+  test('a pause while polling stops the poll and the socket retries', async () => {
+    const polls = installFetch()
+    const {stop} = subscribe()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(polls).toHaveLength(1)
+    hide()
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS)
+    expect(polls.every((poll) => poll.signal.aborted)).toBe(true)
+    const count = sockets().length
+    const pollCount = polls.length
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(sockets()).toHaveLength(count)
+    expect(polls).toHaveLength(pollCount)
+    stop()
+  })
+
+  test('pauseWhenHidden: false keeps following', async () => {
+    installFetch()
+    const {stop} = subscribe({pauseWhenHidden: false})
+    sockets()[0]!.open()
+    answerPings(sockets()[0]!)
+    hide()
+    await vi.advanceTimersByTimeAsync(5 * HIDDEN_PAUSE_MS)
+    expect(sockets()[0]!.closed).toBe(false)
+    stop()
+  })
+
+  test('the embedder hiding a page that is itself visible (a kept Visual Editor tool) pauses it too', async () => {
+    installFetch()
+    const hidden = createHiddenSignal()
+    const {stop} = subscribe({hidden})
+    sockets()[0]!.open()
+    answerPings(sockets()[0]!)
+    sockets()[0]!.message({cursor: 'c1', events: []})
+    hidden.set(true)
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS)
+    expect(sockets()[0]!.closed).toBe(true)
+    hidden.set(false)
+    expect(sockets()).toHaveLength(2)
+    expect(new URL(lastSocket().url).searchParams.get('after')).toBe('c1')
+    stop()
+  })
+
+  test('stop clears a pending pause and the embedder listener', async () => {
+    installFetch()
+    const hidden = createHiddenSignal()
+    const {stop} = subscribe({hidden})
+    sockets()[0]!.open()
+    hidden.set(true)
+    stop()
+    await vi.advanceTimersByTimeAsync(HIDDEN_PAUSE_MS)
+    hidden.set(false)
+    expect(sockets()).toHaveLength(1)
   })
 })

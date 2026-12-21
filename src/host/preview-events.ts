@@ -46,6 +46,11 @@ const SOCKET_ATTEMPTS = 2
 const HEALTHY_MS = 30_000
 /** Consecutive long-poll failures before reporting `offline`. */
 const POLL_FAILS_BEFORE_OFFLINE = 2
+/**
+ * Hidden this long (a background tab, or the Visual Editor tool kept mounted behind another Studio
+ * tool), the page lets its connection go; shown again, it reconnects from its cursor.
+ */
+export const HIDDEN_PAUSE_MS = 60_000
 
 interface EventsMessage {
   cursor: string
@@ -104,6 +109,44 @@ export type SubscribePreviewEventsOptions = {
   params?: Record<string, string> | (() => Record<string, string>)
   /** Called when the transport status changes (not on every retry tick). */
   onStatus?: (status: PreviewLiveStatus) => void
+  /**
+   * How long the page may stay hidden before it lets its connection go (no socket, no poll). Shown
+   * again, it reconnects from its cursor, so the changes made meanwhile still arrive (or, if the
+   * hub can no longer tell, everything refreshes). `false` keeps following while hidden. Default
+   * {@link HIDDEN_PAUSE_MS}.
+   */
+  pauseWhenHidden?: number | false
+  /**
+   * Hidden in a way the page can't see itself: `document.visibilityState` stays `visible` in a
+   * frame the Studio keeps mounted but hidden. `connectVisualEditor` passes the Visual Editor
+   * tool's `visibility` messages here.
+   */
+  hidden?: PreviewHiddenSignal
+}
+
+/** Whether the page is hidden by its embedder, and a way to hear when that changes. */
+export type PreviewHiddenSignal = {
+  hidden(): boolean
+  /** Calls `listener` on every change; returns a function that stops. */
+  subscribe(listener: () => void): () => void
+}
+
+/** A {@link PreviewHiddenSignal} that `set` changes (from the tool's `visibility` messages). */
+export function createHiddenSignal(): PreviewHiddenSignal & {set(hidden: boolean): void} {
+  let value = false
+  const listeners = new Set<() => void>()
+  return {
+    hidden: () => value,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    set(hidden) {
+      if (hidden === value) return
+      value = hidden
+      for (const listener of listeners) listener()
+    },
+  }
 }
 
 /** `base` doubled `attempt` times, capped, then jittered down by up to half. */
@@ -135,6 +178,10 @@ export function subscribePreviewEvents(
     return url
   }
   let stopped = false
+  /** Hidden long enough that the connection was let go (see `pauseWhenHidden`). */
+  let paused = false
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined
+  const pauseAfter = options?.pauseWhenHidden ?? HIDDEN_PAUSE_MS
   let cursor = ''
   /** The socket being opened or open; `null` between attempts. */
   let socket: WebSocket | null = null
@@ -198,7 +245,7 @@ export function subscribePreviewEvents(
   const connect = () => {
     clearTimeout(retrySocket)
     retrySocket = undefined
-    if (stopped || socket) return
+    if (stopped || paused || socket) return
     const background = polling !== null
     const after = cursor
     const url = urlFor(socketPath)
@@ -358,7 +405,7 @@ export function subscribePreviewEvents(
    * cache: check the open socket, or retry now instead of waiting out a timer.
    */
   const wakeUp = () => {
-    if (stopped) return
+    if (stopped || paused) return
     if (probe) probe()
     else if (!socket) {
       attempts = 0
@@ -366,9 +413,46 @@ export function subscribePreviewEvents(
     }
     wakePoll?.()
   }
+  const isHidden = () =>
+    (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
+    options?.hidden?.hidden() === true
+
+  /** Let the connection go: the socket closes and polling stops, keeping the cursor. */
+  const pause = () => {
+    pauseTimer = undefined
+    if (stopped || paused) return
+    paused = true
+    clearTimeout(retrySocket)
+    retrySocket = undefined
+    stopPolling()
+    endSocket?.()
+  }
+
+  /** Hidden: let the connection go after `pauseAfter`. Shown: take it up again at once. */
+  const followVisibility = () => {
+    if (stopped || pauseAfter === false) return
+    if (isHidden()) {
+      if (!paused) pauseTimer ??= setTimeout(pause, pauseAfter)
+      return
+    }
+    clearTimeout(pauseTimer)
+    pauseTimer = undefined
+    if (!paused) return
+    paused = false
+    // A fresh start: the delays of the connection before the pause don't carry over.
+    attempts = 0
+    failedOpens = 0
+    connect()
+  }
+
   const onVisibility = () => {
+    followVisibility()
     if (document.visibilityState === 'visible') wakeUp()
   }
+  const stopHidden = options?.hidden?.subscribe(() => {
+    followVisibility()
+    if (!isHidden()) wakeUp()
+  })
   const onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted) wakeUp()
   }
@@ -377,6 +461,8 @@ export function subscribePreviewEvents(
     stopped = true
     clearTimeout(retrySocket)
     clearTimeout(timer)
+    clearTimeout(pauseTimer)
+    stopHidden?.()
     stopPolling()
     endSocket?.()
     if (typeof window !== 'undefined') {
@@ -394,6 +480,7 @@ export function subscribePreviewEvents(
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   connect()
+  followVisibility()
 
   return shutdown
 }

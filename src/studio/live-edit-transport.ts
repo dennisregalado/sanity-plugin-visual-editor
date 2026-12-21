@@ -40,6 +40,12 @@ const SOCKET_OPEN_TIMEOUT_MS = 5_000
 const RESEND_MS = 15_000
 /** When the storefront has no hub (`503`), or refuses a fresh session, edits pause this long. */
 const PAUSE_MS = 30_000
+/**
+ * With no document form open this long (the editor left for a tool without one, or the Studio
+ * kept the Visual Editor mounted behind another tool), the edit socket closes. The next form
+ * opens it again.
+ */
+export const IDLE_CLOSE_MS = 60_000
 
 /** An open edit socket. */
 type EditSocket = {
@@ -47,6 +53,8 @@ type EditSocket = {
   send(document: LiveEditDocument): void
   /** Ping now: a dead socket is dropped within {@link PONG_TIMEOUT_MS}. */
   probe(): void
+  /** Close it, on purpose: nothing is sent again. */
+  close(): void
 }
 
 export function createLiveEditTransport(endpoint: string, studioPath: string, source: string) {
@@ -64,6 +72,9 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
   /** The Studio client and user from the latest call, to reconnect on wake. */
   let context: {client: SanityClient; userId: string | undefined} | null = null
   let listening = false
+  /** Document forms open now (`retain`); none for {@link IDLE_CLOSE_MS} closes the socket. */
+  let users = 0
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
   const senders = new Map<
     string,
     {pending: LiveEditDocument | null; timer: ReturnType<typeof setTimeout> | null}
@@ -127,7 +138,7 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
       const unconfirmed = new Map<string, {document: LiveEditDocument; at: number; ping: number}>()
 
       /** Stop using this socket, once; a dead socket may take minutes to fire `close`. */
-      const end = () => {
+      const end = (resendUnconfirmed = true) => {
         if (ended) return
         ended = true
         clearTimeout(timeout)
@@ -137,7 +148,7 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
         if (socket === edit) socket = null
         ws.close()
         resolve(null)
-        if (!opened) return
+        if (!opened || !resendUnconfirmed) return
         // The hub may not have had the last edits before the socket dropped: send them again,
         // unless a newer one is about to go anyway.
         const now = Date.now()
@@ -166,6 +177,7 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
           confirm ??= setTimeout(beat, CONFIRM_MS)
         },
         probe: beat,
+        close: () => end(false),
       }
 
       // An upgrade nothing answers (Vite dev) neither opens nor closes: give up on it.
@@ -187,7 +199,7 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
         // Pong `n` answers ping `n`: the hub had every edit sent before that ping.
         for (const [id, sent] of unconfirmed) if (sent.ping < pongs) unconfirmed.delete(id)
       })
-      ws.addEventListener('close', end)
+      ws.addEventListener('close', () => end())
     })
   }
 
@@ -254,7 +266,7 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
    */
   function wake() {
     if (socket?.isOpen()) socket.probe()
-    else if (context && !paused()) {
+    else if (context && !paused() && users > 0) {
       socketRetryAt = 0
       void editSocket(context.client, context.userId)
     }
@@ -294,7 +306,38 @@ export function createLiveEditTransport(endpoint: string, studioPath: string, so
     flush()
   }
 
-  return {editSocket, queue}
+  /** Close the socket once no form has used it for a while; one opening now closes once open. */
+  function closeIdle() {
+    idleTimer = undefined
+    if (users > 0) return
+    socket?.close()
+    socket = null
+    void opening?.then((opened) => {
+      if (users === 0) {
+        opened?.close()
+        if (socket === opened) socket = null
+      }
+    })
+  }
+
+  /**
+   * A document form is open: keep the socket. Returns the function that says it closed (or was
+   * hidden); the socket closes {@link IDLE_CLOSE_MS} after the last one, and the next form opens it.
+   */
+  function retain(): () => void {
+    users += 1
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      users -= 1
+      if (users === 0) idleTimer = setTimeout(closeIdle, IDLE_CLOSE_MS)
+    }
+  }
+
+  return {editSocket, queue, retain}
 }
 
 export type LiveEditTransport = ReturnType<typeof createLiveEditTransport>

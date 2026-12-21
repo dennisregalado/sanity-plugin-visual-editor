@@ -135,6 +135,9 @@ function createLiveDocumentInput(transport: Transport) {
     latest.current = value
     const richText = useRef(new Map<string, RichTextOverride>())
 
+    // Keeps the edit socket while the form is open (and shown: a hidden tool's effects stop).
+    useEffect(() => transport.retain(), [])
+
     // Open the edit socket with the document, so the first keystroke does not wait for it.
     const id = value?._id
     useEffect(() => {

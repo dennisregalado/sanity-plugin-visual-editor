@@ -14,6 +14,7 @@ import {
 import {useBarData, useBarPlacement} from './context'
 import {fetchCurrentUser, openStudioSignIn, useStudioSession} from './session'
 import {PerspectiveMenu, studioPerspectiveParams, usePerspectiveSwitch} from './PerspectiveMenu'
+import {LanguageMenu, useBarLanguages} from './LanguageMenu'
 import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
 import {ShareMenu, type StudioSharingClient} from './ShareMenu'
@@ -164,6 +165,7 @@ export function SitePreviewBar({
   const searchTypes = (data.search ?? []).flatMap(({kind}) => (kind === 'route' ? [] : [kind]))
 
   const editAction = editActionFor({signedIn, tool: visualEditorTool})
+  const languages = useBarLanguages(data.basePath, data.languages)
 
   function closeStudioSearch() {
     setSearchOpen(false)
@@ -254,6 +256,16 @@ export function SitePreviewBar({
               onSelect={switchPerspective}
               readOnly={data.guest === true}
             />
+            {languages && (
+              <LanguageMenu
+                basePath={data.basePath}
+                languages={languages}
+                path={path}
+                onNavigate={(href) => postToHost({type: 'sanity-visual-editor:navigate', href})}
+                onOpenChange={(open) => setOverflow('language', open)}
+                onHoverChange={(hovered) => setOverflow('language-button', hovered)}
+              />
+            )}
           </div>
           <div className="preview-bar-end">
             {/* Guests on a shared link can't mint links of their own (the server refuses them). */}

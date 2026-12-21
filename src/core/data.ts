@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react'
+import type {PreviewBarLanguage} from './languages'
 import type {SearchKindOption} from './link-search'
 import type {ReleaseDocument} from './perspective'
 
@@ -56,6 +57,12 @@ export type PreviewBarData = {
    * perspective is on. Omitted (data from an older server or built by hand) means an editor.
    */
   guest?: boolean
+  /**
+   * The site's languages, for the language menu (`localization` in `createPreviewBar`); `null`
+   * for none. Omitted (the Visual Editor tool's bar, built in the Studio, or data from an older
+   * server) means the bar asks `<basePath>/language`.
+   */
+  languages?: PreviewBarLanguage[] | null
 }
 
 /** What the expired-link page renders from. */

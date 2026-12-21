@@ -210,6 +210,8 @@ export function createSvelteKitPreviewBar(options: SvelteKitPreviewBarOptions) {
     resolveHref: (event: RequestEvent) => bar.resolveHref(context(event)),
     /** `/__visual-editor/document/+server.ts`: `export const GET = previewBar.pageDocument`. */
     pageDocument: (event: RequestEvent) => bar.pageDocument(context(event)),
+    /** `/__visual-editor/language/+server.ts`: `export const GET = previewBar.language`. */
+    language: (event: RequestEvent) => bar.language(context(event)),
     /** `/__visual-editor/share/+server.ts`: `export const POST = previewBar.share`. */
     share: (event: RequestEvent) => bar.share(context(event)),
     /**

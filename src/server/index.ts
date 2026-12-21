@@ -8,6 +8,12 @@
 import {fetchSharedAccessQuery} from '@sanity/preview-url-secret/constants'
 
 import type {PreviewBarBrand, PreviewBarData} from '../core/data'
+import {
+  barLanguages,
+  languageOfPath,
+  type PreviewBarLocalization,
+  swapLanguagePrefix,
+} from '../core/languages'
 import {type SearchConfig, searchKinds} from '../core/link-search'
 import {
   activeReleases,
@@ -60,6 +66,14 @@ export type PreviewBarOptions = {
   pageDocuments?: PageDocumentRule[]
   /** Link search; `false` or omitted hides the search button. */
   search?: SearchConfig | false
+  /**
+   * A site in several languages, one page per language: the bar gets a language menu that opens
+   * the page in another language. Takes what `marketsLocalization(config)` from
+   * `sanity-plugin-markets/core` returns. With `group`, `pageDocuments` and `search.types`, it
+   * opens the page's translation at its own URL; otherwise the same path under the language's
+   * prefix.
+   */
+  localization?: PreviewBarLocalization
   /**
    * Short expiring links; `false` or omitted keeps Sanity's own shared preview link (the page's URL
    * with the share secret in it).
@@ -241,6 +255,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
   const links = options.links || null
   const linkRoute = links ? (links.route ?? PREVIEW_LINK_ROUTE) : PREVIEW_LINK_ROUTE
   const ttlSeconds = links ? assertLinkTtl(links.ttlSeconds ?? PREVIEW_LINK_TTL_SECONDS) : 0
+  const languages = barLanguages(options.localization)
 
   function store() {
     if (!links) throw new Error('sanity-visual-editor: short links are not configured')
@@ -285,7 +300,72 @@ export function createPreviewBar(options: PreviewBarOptions) {
       search: search ? searchKinds(search) : null,
       pageDocuments: Boolean(options.pageDocuments),
       guest,
+      languages,
     }
+  }
+
+  /**
+   * GET: `{ languages }`, the language menu's languages (for the Visual Editor tool's bar, whose
+   * data comes from the Studio). GET `?path=&language=`: `{ href, translated }`, the page at
+   * `path` in that language: its translation's own URL when it can be found (`translated: true`),
+   * else the same path under the language's prefix.
+   */
+  async function language(ctx: PreviewContext): Promise<Response> {
+    if (!ctx.previewEnabled || !languages) return status(404, 'Not found')
+    const url = new URL(ctx.request.url)
+    const id = url.searchParams.get('language')
+    if (id === null) return json({languages})
+    const target = languages.find((candidate) => candidate.id === id)
+    if (!target) return status(400, 'Unknown language')
+    const path = normalizePreviewPathname(url.searchParams.get('path') ?? '/')
+    if (!path) return status(400, 'Invalid path')
+    const from = languageOfPath(path, languages)
+    if (from?.id === target.id) return json({href: path, translated: true})
+    let href: string | null = null
+    try {
+      href = await translationHref(ctx, path, target.id)
+    } catch (error) {
+      console.error('sanity-visual-editor: could not find the page in another language', error)
+    }
+    return json({
+      href: href ?? swapLanguagePrefix(path, from, target),
+      translated: Boolean(href),
+    })
+  }
+
+  /**
+   * The URL of the translation of the document at `path`: the page's document (`pageDocuments`),
+   * its version in `language` (`localization.group`), and that document's page (`search.types`,
+   * as `/resolve` finds it). `null` when any of them is missing.
+   */
+  async function translationHref(ctx: PreviewContext, path: string, language: string) {
+    const group = options.localization?.group
+    const field = options.localization?.field ?? 'language'
+    if (!group || !options.pageDocuments || !search) return null
+    const rule = findPageDocumentRule(options.pageDocuments, path)
+    if (!rule) return null
+    const client = ctx.client.withConfig({
+      perspective: ctx.perspective,
+      stega: false,
+      useCdn: false,
+    })
+    const translation = await client.fetch<{_id: string; _type: string} | null>(
+      `*[${rule.filter}][0]{"group": ${group}}{
+        "document": *[${group} == ^.group && ${field} == $visualEditorLanguage][0]{_id, _type}
+      }.document`,
+      {...rule.params, visualEditorLanguage: language},
+      {tag: 'preview-bar.language'},
+    )
+    if (!translation) return null
+    const type = search.types?.find((candidate) => candidate.type === translation._type)
+    if (!type) return null
+    const filter = type.filter ? ` && (${type.filter})` : ''
+    const slug = await client.fetch<string | null>(
+      `*[_id == $id${filter}][0]{"slug": ${type.fields.slug}}.slug`,
+      {id: translation._id},
+      {tag: 'preview-bar.language'},
+    )
+    return slug ? type.href(slug) : null
   }
 
   /**
@@ -519,6 +599,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
     if (request.method === 'GET') {
       if (action === 'resolve') return resolveHref(await adapter.context(request))
       if (action === 'document') return pageDocument(await adapter.context(request))
+      if (action === 'language') return language(await adapter.context(request))
     } else if (request.method === 'POST') {
       if (action === 'perspective') return perspective(await adapter.context(request))
       if (action === 'share') return share(await adapter.context(request))
@@ -554,6 +635,7 @@ export function createPreviewBar(options: PreviewBarOptions) {
     exit,
     resolveHref,
     pageDocument,
+    language,
     share,
     openLink,
   }
@@ -586,6 +668,7 @@ export {
 export {withHubFallback} from './hub-fallback'
 export type {KVNamespaceLike, PreviewLinkStore} from '../core/preview-links'
 export type {SearchConfig, SearchDocumentType, SearchRoute} from '../core/link-search'
+export type {PreviewBarLanguage, PreviewBarLocalization} from '../core/languages'
 export type {PreviewBarBrand, PreviewBarData} from '../core/data'
 export * from './preview-hub'
 export * from './preview-routes'

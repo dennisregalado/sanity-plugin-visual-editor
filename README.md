@@ -685,6 +685,37 @@ export default function VisualEditorBar({loaderData}: Route.ComponentProps) {
 
 Deploy the hub Worker from step 7 of the SvelteKit guide and bind it as `PREVIEW_HUB`, next to the `PREVIEW_LINKS` KV namespace. Add the `SANITY_API_READ_TOKEN` and `VISUAL_EDITOR_SECRET` secrets to the site.
 
+## Sites in several languages
+
+With one page per language (`/about`, `/fr/a-propos`), pass `localization` to the server config and the bar gets a market picker beside the page picker, as in Shopify's theme editor. The picker is a pill like the perspective switcher, showing the page's market as its country's flag and code (`🇫🇷 FR`). Beside it, plain and muted, is the page's language (translate icon and `FR`). Picking a market opens the current page in its language. Flags are emoji, so nothing is loaded for them. A market's country is its `country`, or else the country of its flag `icon` (`🇫🇷` → `FR`). A market with neither shows 🌐 and its language code. With more than three markets, the picker gets a search field, like the perspective switcher's, that finds a market by its country's name or code or its language's. It works the same on every framework: the option is the server's, and the bar reads it from the bar's data (the Visual Editor tool's bar asks `<basePath>/language`).
+
+```ts
+import {marketsLocalization} from 'sanity-plugin-markets/core'
+
+export const visualEditor = createSvelteKitVisualEditor({
+  // ...
+  pageDocuments: MAIN_DOCUMENTS,
+  search: {routes, types},
+  localization: marketsLocalization(MARKETS),
+  // or by hand:
+  // localization: {
+  //   defaultLanguage: 'en',
+  //   languages: [{id: 'en', title: 'English'}, {id: 'fr', title: 'Français', icon: '🇫🇷'}],
+  //   group: 'coalesce(i18n.source._ref, _id)',
+  // },
+})
+```
+
+| Option            | Type                              | Description                                                                                                                                          |
+| ----------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultLanguage` | `string`                          | The language served without a prefix.                                                                                                                |
+| `languages`       | `{id, title?, icon?, country?}[]` | Every language, as a market in the picker's order. `icon` is an emoji, such as a flag; `country` an ISO 3166 code (`FR`). Fewer than two: no picker. |
+| `prefix`          | `(language) => string`            | A language's path prefix. Default `/<language>`.                                                                                                     |
+| `field`           | `string`                          | The field that holds a document's language. Default `language`.                                                                                      |
+| `group`           | `string` (GROQ expression)        | The same for a document and its translations. With it, the menu opens the translation at its own URL.                                                |
+
+How the menu finds the page in another language: the page's document (`pageDocuments`), its translation (`group`), and that document's URL (the `search.types` entry for its type, as the bar's search links to it), so `/about` opens `/fr/a-propos`. When any of those is missing, it opens the same path under the language's prefix (`/fr/about`). The page's language is read from its path's prefix.
+
 ## Other frameworks
 
 The server is framework-neutral: web `Request` in, web `Response` out. The SvelteKit and Next.js entries are thin adapters over it, and every adapter is held to the same conformance tests.

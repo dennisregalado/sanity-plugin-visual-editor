@@ -26,9 +26,10 @@ function escapeHtml(value: string): string {
 
 /**
  * Default zero-JS HTML screen for expired or unavailable `/p/<code>` preview links.
- * Matches Sanity Presentation's `ErrorCard` (`sanity@6.23` + `@sanity/ui@4` `buildTheme()`):
- * flat full-height canvas, centered `Container width={0}` (320px), semibold `size={1}` title and
- * muted message over a ghost "Open Studio" button. Override via `renderLinkError` to customize.
+ * Matches Sanity Presentation's `ErrorCard` (`sanity@7.1`): a flat full-height `@sanity/ui@4`
+ * card centring a 320px `Container` with 20px padding, a gap-20 stack of the semibold title and
+ * muted message (gap 12) over a ghost "Open Studio" button. The title and message are `@sanity/ui@5`
+ * `Text size={1} trim`: 13px type on 19.5px lines, each block trimmed by 5px top and bottom. Override via `renderLinkError` to customize.
  */
 export function renderPreviewLinkErrorHtml({
   expired,
@@ -67,8 +68,8 @@ export function renderPreviewLinkErrorHtml({
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #13141b;
-      --fg: #e4e5e9;
-      --muted: #979cb0;
+      --fg: #e3e4e8;
+      --muted: #9499ad;
       --btn-bg: #191a24;
       --btn-fg: #999eb3;
       --btn-border: #262837;
@@ -114,17 +115,21 @@ export function renderPreviewLinkErrorHtml({
   h1 {
     margin: 0;
     font-size: 13px;
-    line-height: 19px;
+    line-height: 19.5px;
     font-weight: 600;
     color: var(--fg);
   }
   p {
     margin: 0;
     font-size: 13px;
-    line-height: 19px;
+    line-height: 19.5px;
     font-weight: 400;
     color: var(--muted);
   }
+  /* \`Text trim\`: the line box's half-leading and ascender above the cap height go. */
+  h1::before, h1::after, p::before, p::after { content: ""; display: block; width: 0; height: 0; }
+  h1::before, p::before { margin-bottom: -5px; }
+  h1::after, p::after { margin-top: -5px; }
   .actions { display: flex; }
   a.button {
     display: inline-flex;

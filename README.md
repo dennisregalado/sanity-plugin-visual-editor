@@ -687,7 +687,7 @@ Deploy the hub Worker from step 7 of the SvelteKit guide and bind it as `PREVIEW
 
 ## Sites in several languages
 
-With one page per language (`/about`, `/fr/a-propos`), pass `localization` to the server config and the bar gets a language menu beside the page picker, like the language selector in Shopify's theme editor. Picking a language opens the current page in it. It works the same on every framework: the option is the server's, and the bar reads it from the bar's data (the Visual Editor tool's bar asks `<basePath>/language`).
+With one page per language (`/about`, `/fr/a-propos`), pass `localization` to the server config and the bar gets a market picker beside the page picker, as in Shopify's theme editor. The picker is a pill like the perspective switcher, showing the page's market as its country's flag and code (`🇫🇷 FR`). A badge beside it shows the page's language (`FR`). Picking a market opens the current page in its language. Flags are emoji, so nothing is loaded for them. A market's country is its `country`, or else the country of its flag `icon` (`🇫🇷` → `FR`). A market with neither shows 🌐 and its language code. It works the same on every framework: the option is the server's, and the bar reads it from the bar's data (the Visual Editor tool's bar asks `<basePath>/language`).
 
 ```ts
 import {marketsLocalization} from 'sanity-plugin-markets/core'
@@ -706,13 +706,13 @@ export const visualEditor = createSvelteKitVisualEditor({
 })
 ```
 
-| Option            | Type                       | Description                                                                                                     |
-| ----------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `defaultLanguage` | `string`                   | The language served without a prefix.                                                                           |
-| `languages`       | `{id, title?, icon?}[]`    | Every language, in the menu's order. `icon` is an emoji or short text, such as a flag. Fewer than two: no menu. |
-| `prefix`          | `(language) => string`     | A language's path prefix. Default `/<language>`.                                                                |
-| `field`           | `string`                   | The field that holds a document's language. Default `language`.                                                 |
-| `group`           | `string` (GROQ expression) | The same for a document and its translations. With it, the menu opens the translation at its own URL.           |
+| Option            | Type                              | Description                                                                                                                                          |
+| ----------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaultLanguage` | `string`                          | The language served without a prefix.                                                                                                                |
+| `languages`       | `{id, title?, icon?, country?}[]` | Every language, as a market in the picker's order. `icon` is an emoji, such as a flag; `country` an ISO 3166 code (`FR`). Fewer than two: no picker. |
+| `prefix`          | `(language) => string`            | A language's path prefix. Default `/<language>`.                                                                                                     |
+| `field`           | `string`                          | The field that holds a document's language. Default `language`.                                                                                      |
+| `group`           | `string` (GROQ expression)        | The same for a document and its translations. With it, the menu opens the translation at its own URL.                                                |
 
 How the menu finds the page in another language: the page's document (`pageDocuments`), its translation (`group`), and that document's URL (the `search.types` entry for its type, as the bar's search links to it), so `/about` opens `/fr/a-propos`. When any of those is missing, it opens the same path under the language's prefix (`/fr/about`). The page's language is read from its path's prefix.
 

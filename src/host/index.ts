@@ -28,6 +28,7 @@ import type {SanityNode} from '../core/sanity-node'
 import {mountClickToEdit} from './overlay'
 import {coalesceRefresh} from './refresh'
 import {
+  createHiddenSignal,
   subscribePreviewEvents,
   type PreviewChange,
   type PreviewLiveStatus,
@@ -244,6 +245,12 @@ export type PreviewBarFrameOptions = {
   /** The current path and query. Default `location.pathname + location.search`. */
   path?: string
   /**
+   * The Visual Editor tool was hidden (`false`) or shown again (`true`): with Sanity's
+   * `reactActivityMode`, the Studio keeps it mounted behind the editor's other tools, and this page
+   * keeps running. `connectVisualEditor` lets the live connection go while hidden.
+   */
+  onVisibilityChange?: (visible: boolean) => void
+  /**
    * Click-to-edit while the bar's inspector is on (its button or ⌘⇧I): hovering an element with
    * `data-sanity` outlines it, and clicking it opens that document and field in the tool's pane.
    * Default `true`; `false` leaves it out, and the inspector does nothing.
@@ -291,6 +298,9 @@ export function mountPreviewBarFrame(options: PreviewBarFrameOptions): PreviewBa
         break
       case 'sanity-visual-editor:focus':
         clickToEdit?.setFocus(event.data)
+        break
+      case 'sanity-visual-editor:visibility':
+        options.onVisibilityChange?.(event.data.visible)
         break
     }
   }
@@ -361,6 +371,8 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
     socketPath,
     eventsPath,
     onStatus,
+    pauseWhenHidden,
+    hidden,
     ...hostOptions
   } = options
   const frame = isPreviewBarFrame()
@@ -370,7 +382,15 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
   if (!enabled || studioPreview || (!isTopWindow() && !frame)) {
     return {refresh: async () => {}, setPath() {}, setLiveStatus() {}, destroy() {}}
   }
-  const host = frame ? mountPreviewBarFrame(hostOptions) : mountPreviewBarHost(hostOptions)
+  // In the Visual Editor tool's frame, the tool says when the Studio hides it (another tool is
+  // open): the page can't tell, its `visibilityState` stays `visible`.
+  const frameHidden = createHiddenSignal()
+  const host = frame
+    ? mountPreviewBarFrame({
+        ...hostOptions,
+        onVisibilityChange: (visible) => frameHidden.set(!visible),
+      })
+    : mountPreviewBarHost(hostOptions)
   const stopLive =
     live !== false
       ? subscribePreviewEvents(
@@ -381,6 +401,18 @@ export function connectVisualEditor(options: ConnectVisualEditorOptions): Previe
           {
             socketPath,
             eventsPath,
+            pauseWhenHidden,
+            hidden: {
+              hidden: () => frameHidden.hidden() || hidden?.hidden() === true,
+              subscribe(listener) {
+                const stopFrame = frameHidden.subscribe(listener)
+                const stop = hidden?.subscribe(listener)
+                return () => {
+                  stopFrame()
+                  stop?.()
+                }
+              },
+            },
             onStatus(status) {
               host.setLiveStatus(status)
               onStatus?.(status)
@@ -413,10 +445,13 @@ export {
   type SanityTarget,
 } from './overlay'
 export {
+  createHiddenSignal,
+  HIDDEN_PAUSE_MS,
   PREVIEW_EVENTS_PATH,
   PREVIEW_SOCKET_PATH,
   subscribePreviewEvents,
   type PreviewChange,
+  type PreviewHiddenSignal,
   type PreviewLiveStatus,
   type SubscribePreviewEventsOptions,
 } from './preview-events'

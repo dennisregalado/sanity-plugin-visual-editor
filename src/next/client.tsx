@@ -17,6 +17,7 @@ import type {PreviewBarData, PreviewLinkErrorData} from '../core/data'
 import type {PreviewBarClientOptions} from '../bar/shell'
 import {isPreviewBarFrame} from '../core/protocol'
 import {isTopWindow, type PreviewBarHost as Host} from '../host'
+import {createHiddenSignal} from '../host/preview-events'
 import type {LiveTicket} from './index'
 import {ticketExpires, ticketHub, TICKET_RENEW_MS} from './live-ticket'
 
@@ -67,6 +68,10 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
   }, [rendered, refreshing])
   useEffect(() => settle, [])
 
+  // In the Visual Editor tool's frame: hidden while the Studio keeps the tool mounted behind
+  // another tool, when the live connection may go (see `subscribePreviewEvents`).
+  const [frameHidden] = useState(createHiddenSignal)
+
   // The ticket changes hourly (and with the perspective); the socket only moves with its hub.
   const hub = ticketHub(live?.ticket)
   const ticket = useRef(live?.ticket)
@@ -82,13 +87,14 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
         // Read at every connect and poll: a reconnect sends the ticket the page last rendered.
         params: (): Record<string, string> => (ticket.current ? {ticket: ticket.current} : {}),
         onStatus: (status) => host.setLiveStatus(status),
+        hidden: frameHidden,
       })
     })
     return () => {
       cancelled = true
       stop?.()
     }
-  }, [host, hub])
+  }, [host, hub, frameHidden])
 
   // Every refresh renders a new ticket, but a tab nobody edits for longer than a ticket lasts
   // (12 hours) would reconnect with an expired one: refresh the page shortly before then.
@@ -114,7 +120,12 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
         refresh: runRefresh,
         navigate: (href: string) => router.push(href),
       }
-      mounted = frame ? mountPreviewBarFrame(options) : mountPreviewBarHost({...options, basePath})
+      mounted = frame
+        ? mountPreviewBarFrame({
+            ...options,
+            onVisibilityChange: (visible) => frameHidden.set(!visible),
+          })
+        : mountPreviewBarHost({...options, basePath})
       setHost(mounted)
     })
     return () => {
@@ -122,7 +133,7 @@ export function PreviewBarHost({basePath, live}: {basePath?: string; live?: Live
       mounted?.destroy()
       setHost(null)
     }
-  }, [basePath, router, runRefresh])
+  }, [basePath, router, runRefresh, frameHidden])
 
   // Keep the bar's path current after client-side navigation.
   useEffect(() => {

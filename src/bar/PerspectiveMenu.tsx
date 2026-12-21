@@ -94,6 +94,19 @@ export type PerspectiveMenuProps = {
    * on a shared preview link, who see the page in the perspective it was shared in.
    */
   readOnly?: boolean
+  /**
+   * With `readOnly`: the Studio path of the page's document (an edit intent), where the Published
+   * and Drafts chips go.
+   */
+  documentPath?: string
+  /** With `readOnly`: the page's published and draft versions, for their chips' tooltips. */
+  documentVersions?: DocumentVersions
+}
+
+/** The page's published and draft versions' timestamps, from `<basePath>/document`. */
+export type DocumentVersions = {
+  published: {_updatedAt?: string} | null
+  draft: {_createdAt?: string; _updatedAt?: string} | null
 }
 
 /** A menu selection: the chosen layer and the layers hidden with the eye toggle. */
@@ -246,9 +259,28 @@ function ChipIcon({layer}: {layer: Layer}) {
   return <DotIcon style={style} />
 }
 
-/** The document pane's `TooltipContent` for a release chip; none for Published or Drafts. */
-function chipTooltip(layer: Layer) {
-  if (layer.kind !== 'release') return null
+/** The document pane's `DATE_TIME_FORMAT`: "Dec 17, 2026, 7:04 PM". */
+function formatDateTime(value: string) {
+  return new Date(value).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
+}
+
+/**
+ * The document pane's chip tooltips: Published and Draft from the page's versions (none when the
+ * bar doesn't know the page's document), a release by its type (`TooltipContent`).
+ */
+function chipTooltip(layer: Layer, versions: DocumentVersions | undefined) {
+  if (layer.kind === 'published') {
+    if (!versions) return null
+    const at = versions.published?._updatedAt
+    return at ? `Published ${formatDateTime(at)}` : 'Not published'
+  }
+  if (layer.kind === 'drafts') {
+    if (!versions) return null
+    const {draft} = versions
+    if (!draft) return 'No edits'
+    if (draft._updatedAt) return `Edited ${formatDateTime(draft._updatedAt)}`
+    return draft._createdAt ? `Created ${formatDateTime(draft._createdAt)}` : 'No edits'
+  }
   const {release} = layer
   if (release.state === 'archived') return 'This release is archived and cannot be edited.'
   switch (release.metadata.releaseType) {
@@ -372,6 +404,8 @@ export function PerspectiveMenu({
   onSelect,
   mode = 'site',
   readOnly = false,
+  documentPath,
+  documentVersions,
   onTooltipChange,
 }: PerspectiveMenuProps) {
   const {basePath, studioPath} = useBarData()
@@ -471,30 +505,36 @@ export function PerspectiveMenu({
 
   if (readOnly) {
     // The document pane's `VersionChip` (`Chip`): a round bleed button, 8px around the icon and
-    // 12px after the title, in the perspective's tone, bordered, tinted only on hover. A release opens in the Studio; Published and Drafts have nowhere to go.
-    const tooltip = chipTooltip(selectedLayer)
+    // 12px after the title, in the perspective's tone, bordered, tinted only on hover. A release
+    // opens in the Studio; Published and Drafts open the page's document in that perspective.
+    const tooltip = chipTooltip(selectedLayer, documentVersions)
     const chipProps = {
       mode: 'bleed' as const,
-      // Drafts' chip is in the default tone; only its dot is amber.
-      tone: (selectedLayer.kind === 'drafts' ? 'default' : layerTone(selectedLayer)) as ButtonTone,
+      // Drafts' chip is amber when the page has a draft and neutral when it has none (default
+      // while that's unknown); its dot is amber either way.
+      tone: (selectedLayer.kind === 'drafts'
+        ? documentVersions
+          ? documentVersions.draft
+            ? 'caution'
+            : 'neutral'
+          : 'default'
+        : layerTone(selectedLayer)) as ButtonTone,
       paddingY: 2,
       paddingLeft: 2,
       paddingRight: 3,
       gap: 2,
       radius: 'full' as const,
       icon: <ChipIcon layer={selectedLayer} />,
-      text: selectedLayer.title,
+      // The pane's chip says "Draft" where the navbar says "Drafts".
+      text: selectedLayer.kind === 'drafts' ? 'Draft' : selectedLayer.title,
       style: {flex: 'none', maxWidth: 220},
     }
-    const chip = releaseId ? (
-      <Button
-        {...chipProps}
-        {...studioLinkProps(
-          studioPath,
-          `/releases/${encodeURIComponent(releaseId)}?${studioPerspectiveParams(perspective, releases)}`,
-          mode,
-        )}
-      />
+    const params = studioPerspectiveParams(perspective, releases).toString()
+    const target = releaseId
+      ? `/releases/${encodeURIComponent(releaseId)}?${params}`
+      : documentPath && (params ? `${documentPath}?${params}` : documentPath)
+    const chip = target ? (
+      <Button {...chipProps} {...studioLinkProps(studioPath, target, mode)} />
     ) : (
       <Button
         {...chipProps}

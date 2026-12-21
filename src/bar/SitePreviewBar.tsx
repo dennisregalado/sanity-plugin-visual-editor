@@ -13,7 +13,12 @@ import {
 } from '../core/perspective'
 import {useBarData, useBarPlacement} from './context'
 import {fetchCurrentUser, openStudioSignIn, useStudioSession} from './session'
-import {PerspectiveMenu, studioPerspectiveParams, usePerspectiveSwitch} from './PerspectiveMenu'
+import {
+  PerspectiveMenu,
+  studioPerspectiveParams,
+  usePerspectiveSwitch,
+  type DocumentVersions,
+} from './PerspectiveMenu'
 import {LanguageMenu, useBarLanguages} from './LanguageMenu'
 import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
@@ -42,6 +47,9 @@ import {
 } from './LiveStatus'
 import {BarPositionContext} from './context'
 import {DEFAULT_VISUAL_EDITOR_TOOL, editActionFor, visualEditorToolFor} from './edit-action'
+
+/** `<basePath>/document`'s answer: the page's document and its versions' timestamps. */
+type PageDocument = {_id: string; _type: string} & Partial<DocumentVersions>
 
 const SITE_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-layout {
@@ -172,6 +180,25 @@ export function SitePreviewBar({
   const searchTypes = (data.search ?? []).flatMap(({kind}) => (kind === 'route' ? [] : [kind]))
 
   const editAction = editActionFor({signedIn, tool: visualEditorTool})
+
+  // A guest's Published and Drafts chips open the page's document in the Studio.
+  const guest = data.guest === true
+  const [pageDocument, setPageDocument] = useState<PageDocument | null>(null)
+  useEffect(() => {
+    if (!guest || !data.pageDocuments || path === null) return
+    let cancelled = false
+    fetch(`${data.basePath}/document?${new URLSearchParams({path: path ?? '/'})}`)
+      .then((response) => (response.ok ? response.json() : {document: null}))
+      .then(({document}: {document: PageDocument | null}) => {
+        if (!cancelled) setPageDocument(document)
+      })
+      .catch(() => {
+        if (!cancelled) setPageDocument(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [guest, data.pageDocuments, data.basePath, path])
   const languages = useBarLanguages(data.basePath, data.languages)
 
   function closeStudioSearch() {
@@ -263,7 +290,17 @@ export function SitePreviewBar({
               onOpenChange={(open) => setOverflow('perspective', open)}
               onTooltipChange={(visible) => setOverflow('perspective-avatar', visible)}
               onSelect={switchPerspective}
-              readOnly={data.guest === true}
+              readOnly={guest}
+              documentVersions={
+                pageDocument
+                  ? {published: pageDocument.published ?? null, draft: pageDocument.draft ?? null}
+                  : undefined
+              }
+              documentPath={
+                pageDocument
+                  ? `/intent/edit/id=${encodeURIComponent(pageDocument._id)};type=${encodeURIComponent(pageDocument._type)}`
+                  : undefined
+              }
             />
             {languages && (
               <LanguageMenu

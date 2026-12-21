@@ -1,7 +1,13 @@
 import {evaluate, parse} from 'groq-js'
 import {describe, expect, test, vi} from 'vitest'
 
-import {barLanguages, languageOfPath, swapLanguagePrefix} from '../src/core/languages'
+import {
+  barLanguages,
+  countryFlag,
+  flagCountry,
+  languageOfPath,
+  swapLanguagePrefix,
+} from '../src/core/languages'
 import {RELEASES_QUERY} from '../src/core/perspective'
 import {createPreviewBar, type PreviewClient, type PreviewContext} from '../src/server'
 
@@ -10,7 +16,7 @@ const localization = {
   languages: [
     {id: 'en', title: 'English'},
     {id: 'fr', title: 'Français', icon: '🇫🇷'},
-    {id: 'pt-br', title: 'Português'},
+    {id: 'pt-br', title: 'Português', country: 'br'},
   ],
   group: 'coalesce(i18n.source._ref, _id)',
 }
@@ -21,8 +27,8 @@ describe('barLanguages', () => {
   test('works out each prefix, the default language without one', () => {
     expect(languages).toEqual([
       {id: 'en', title: 'English', prefix: ''},
-      {id: 'fr', title: 'Français', icon: '🇫🇷', prefix: '/fr'},
-      {id: 'pt-br', title: 'Português', prefix: '/pt-br'},
+      {id: 'fr', title: 'Français', icon: '🇫🇷', country: 'FR', prefix: '/fr'},
+      {id: 'pt-br', title: 'Português', country: 'BR', prefix: '/pt-br'},
     ])
     expect(
       barLanguages({...localization, prefix: (language) => `${language}/shop/`})?.[1].prefix,
@@ -43,6 +49,30 @@ describe('barLanguages', () => {
       {id: 'en', title: 'EN', prefix: ''},
       {id: 'fr', title: 'FR', prefix: '/fr'},
     ])
+  })
+})
+
+describe('markets by country', () => {
+  test('reads the country of a flag emoji, and back', () => {
+    expect(flagCountry('🇺🇸')).toBe('US')
+    expect(flagCountry(' 🇫🇷 ')).toBe('FR')
+    expect(flagCountry('🌐')).toBeUndefined()
+    expect(flagCountry('FR')).toBeUndefined()
+    expect(flagCountry(undefined)).toBeUndefined()
+    expect(countryFlag('fr')).toBe('🇫🇷')
+  })
+
+  test('an explicit country wins over the flag; an invalid one is ignored', () => {
+    const [, fr, de] = barLanguages({
+      defaultLanguage: 'en',
+      languages: [
+        {id: 'en'},
+        {id: 'fr', icon: '🇫🇷', country: 'ca'},
+        {id: 'de', icon: '🇩🇪', country: 'Germany'},
+      ],
+    })!
+    expect(fr.country).toBe('CA')
+    expect(de.country).toBe('DE')
   })
 })
 

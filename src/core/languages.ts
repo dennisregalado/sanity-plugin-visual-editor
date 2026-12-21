@@ -16,8 +16,12 @@ export type PreviewBarLocalization = {
   field?: string
   /** A language's path prefix. Default `/<language>`. */
   prefix?: (language: string) => string
-  /** Every language, the default included, in the menu's order. */
-  languages: readonly {id: string; title?: string; icon?: string}[]
+  /**
+   * Every language, the default included, in the menu's order. The bar's picker lists them as
+   * markets, Shopify-style: by country (`country`, else the country of an `icon` flag emoji,
+   * `🇫🇷` → `FR`), with the language as a badge beside it.
+   */
+  languages: readonly {id: string; title?: string; icon?: string; country?: string}[]
   /**
    * A GROQ expression that is the same for a document and its translations:
    * `coalesce(i18n.source._ref, _id)` for Markets. With it, switching language opens the page's
@@ -33,11 +37,35 @@ export type PreviewBarLanguage = {
   title: string
   /** An emoji or short text shown before the title, such as a flag. */
   icon?: string
+  /** The market's country, an ISO 3166 code (`FR`): given, or read from a flag `icon`. */
+  country?: string
   /** The path prefix, `/fr`; empty for the default language. */
   prefix: string
 }
 
 const FIELD_PATTERN = /^[A-Za-z_]\w*$/
+
+const REGIONAL_INDICATOR_A = 0x1f1e6
+
+/** The country of a flag emoji, `🇫🇷` → `FR`; `undefined` for anything else. */
+export function flagCountry(icon: string | undefined): string | undefined {
+  if (!icon) return undefined
+  const points = [...icon.trim()].map((char) => char.codePointAt(0) ?? 0)
+  if (points.length !== 2) return undefined
+  const letters = points.map((point) => point - REGIONAL_INDICATOR_A)
+  if (letters.some((letter) => letter < 0 || letter > 25)) return undefined
+  return String.fromCharCode(...letters.map((letter) => 65 + letter))
+}
+
+/** The flag emoji of a country code, `FR` → `🇫🇷`. */
+export function countryFlag(country: string): string {
+  return String.fromCodePoint(
+    ...country
+      .toUpperCase()
+      .split('')
+      .map((char) => REGIONAL_INDICATOR_A + char.charCodeAt(0) - 65),
+  )
+}
 
 /** A prefix normalized to `/fr` (or `/fr/ca`); empty for none. */
 function normalizePrefix(prefix: string) {
@@ -69,10 +97,14 @@ export function barLanguages(
   for (const language of localization.languages ?? []) {
     if (!language?.id || seen.has(language.id)) continue
     seen.add(language.id)
+    const country = /^[a-z]{2}$/i.test(language.country ?? '')
+      ? language.country!.toUpperCase()
+      : flagCountry(language.icon)
     languages.push({
       id: language.id,
       title: language.title || language.id.toUpperCase(),
       ...(language.icon ? {icon: language.icon} : {}),
+      ...(country ? {country} : {}),
       prefix: language.id === defaultLanguage ? '' : normalizePrefix(prefix(language.id)),
     })
   }

@@ -1,38 +1,66 @@
 /**
- * The bar's language menu, as in Shopify's theme editor: the page's language, and the site's
- * other languages to open the same page in. Shown only for a site with `localization`.
+ * The bar's market picker and language badge, as in Shopify's theme editor: a pill with the
+ * page's market (its country's flag and code) that opens the site's other markets, and beside it
+ * the language the page is in. Drawn like the perspective switcher, from `@sanity/ui`. Flags are
+ * emoji, so nothing is loaded for them. Shown only for a site with `localization`.
  */
 import ChevronDownIcon from '@sanity/icons/ChevronDown'
 import TranslateIcon from '@sanity/icons/Translate'
-import {Button} from '@sanity/ui'
-import {Menu, MenuButton} from '@sanity/ui/menu'
-import {type ComponentType, useEffect, useState} from 'react'
-import {languageOfPath, type PreviewBarLanguage, swapLanguagePrefix} from '../core/languages'
+import {Box, Button, Card, Flex, Text} from '@sanity/ui'
+import {Menu, MenuButton, MenuItem} from '@sanity/ui/menu'
+import {type CSSProperties, useEffect, useState} from 'react'
+import {
+  countryFlag,
+  languageOfPath,
+  type PreviewBarLanguage,
+  swapLanguagePrefix,
+} from '../core/languages'
 import {useBarPlacement} from './context'
-import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
 
-const iconComponents = new Map<string, ComponentType>()
+/** The emoji for a market without a flag. */
+const DEFAULT_MARKET_EMOJI = '🌐'
 
-/** A language's emoji or short text, drawn where the menu's icons go. */
-function languageIcon(language: PreviewBarLanguage): ComponentType {
-  const {icon} = language
-  if (!icon) return TranslateIcon
-  let component = iconComponents.get(icon)
-  if (!component) {
-    component = function LanguageIcon() {
-      return (
-        <span
-          aria-hidden
-          style={{fontSize: '0.75em', lineHeight: 1, width: '1em', textAlign: 'center'}}
-        >
-          {icon}
-        </span>
-      )
+/** A market's emoji: its `icon`, else its country's flag, else a globe. */
+function marketEmoji(language: PreviewBarLanguage) {
+  if (language.icon) return language.icon
+  return language.country ? countryFlag(language.country) : DEFAULT_MARKET_EMOJI
+}
+
+/** A market's short label: its country code, else its language's. */
+function marketCode(language: PreviewBarLanguage) {
+  return language.country ?? language.id.toUpperCase()
+}
+
+let regionNames: Intl.DisplayNames | null | undefined
+
+/** A market's name in the menu: its country's English name, else its language's title. */
+function marketName(language: PreviewBarLanguage) {
+  if (!language.country) return language.title
+  if (regionNames === undefined) {
+    try {
+      regionNames = new Intl.DisplayNames(['en'], {type: 'region'})
+    } catch {
+      regionNames = null
     }
-    iconComponents.set(icon, component)
   }
-  return component
+  return regionNames?.of(language.country) ?? language.country
+}
+
+/** A language's code as the badge shows it: `EN`, `PT-BR`. */
+function languageCode(language: PreviewBarLanguage) {
+  return language.id.toUpperCase()
+}
+
+/** An emoji in a size-1 text row, the width of an icon. */
+function Emoji({children}: {children: string}) {
+  return (
+    <Text size={1}>
+      <span aria-hidden style={{display: 'inline-block', minWidth: '1.2em', textAlign: 'center'}}>
+        {children}
+      </span>
+    </Text>
+  )
 }
 
 /**
@@ -85,11 +113,19 @@ async function pathInLanguage(
   }
 }
 
+/** The perspective switcher's pill: a bordered round card, 2px padding and gap, -3px margin. */
+const PILL_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 2,
+  padding: 2,
+  margin: '-3px 0',
+}
+
 export function LanguageMenu({
   basePath,
   languages,
   path,
-  compact = false,
   onNavigate,
   onOpenChange,
   onHoverChange,
@@ -97,14 +133,11 @@ export function LanguageMenu({
   basePath: string
   languages: PreviewBarLanguage[]
   path: string | null
-  /** Just the language's code, for a narrow bar. */
-  compact?: boolean
   onNavigate: (href: string) => void
   onOpenChange: (open: boolean) => void
   onHoverChange: (hovered: boolean) => void
 }) {
   const place = useBarPlacement()
-  const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const current = languageOfPath(path ?? '/', languages) ?? languages[0]
   // The page changed: the switch is done
@@ -118,61 +151,104 @@ export function LanguageMenu({
 
   const shown = languages.find((language) => language.id === pending) ?? current
   return (
-    <span
-      style={{display: 'flex'}}
+    <Flex
+      align="center"
+      gap={2}
+      flex="none"
       onMouseEnter={() => onHoverChange(true)}
       onMouseLeave={() => onHoverChange(false)}
       onFocus={() => onHoverChange(true)}
       onBlur={() => onHoverChange(false)}
     >
-      <StudioTooltip content="Language" disabled={open}>
-        {/* A span around `MenuButton`, which clones its `button` element to attach its ref. */}
-        <span style={{display: 'flex'}}>
-          <MenuButton
-            id="preview-bar-language"
-            onOpen={() => {
-              setOpen(true)
-              onOpenChange(true)
-            }}
-            onClose={() => {
-              setOpen(false)
-              onOpenChange(false)
-            }}
-            popover={{
-              animate: true,
-              placement: place('top'),
-              fallbackPlacements: [place('top-start'), place('top-end')],
-              portal: true,
-              tone: 'default',
-              zOffset: 3000,
-            }}
-            button={
-              <Button
-                mode="bleed"
-                padding={2}
-                icon={languageIcon(shown)}
-                iconRight={compact ? undefined : ChevronDownIcon}
-                text={compact ? shown.id.toUpperCase() : shown.title}
-                selected={open}
-                aria-label={`Language: ${shown.title}`}
-              />
-            }
-            menu={
-              <Menu padding={1}>
-                {languages.map((language) => (
-                  <StudioMenuItem
-                    key={language.id}
-                    icon={languageIcon(language)}
-                    text={language.title}
-                    selected={language.id === current.id}
-                    onClick={() => void select(language)}
-                  />
-                ))}
-              </Menu>
-            }
-          />
-        </span>
+      <Card
+        border
+        radius="full"
+        tone="inherit"
+        flex="none"
+        className="preview-bar-market"
+        style={PILL_STYLE}
+      >
+        <Box padding={2} style={{userSelect: 'none'}}>
+          <Flex align="center" gap={2}>
+            <Emoji>{marketEmoji(shown)}</Emoji>
+            <Text size={1} weight="medium">
+              {marketCode(shown)}
+            </Text>
+          </Flex>
+        </Box>
+        <MenuButton
+          id="preview-bar-market"
+          onOpen={() => onOpenChange(true)}
+          onClose={() => onOpenChange(false)}
+          popover={{
+            animate: true,
+            placement: place('top-start'),
+            fallbackPlacements: [place('top-end')],
+            portal: true,
+            constrainSize: true,
+            tone: 'default',
+            zOffset: 3000,
+          }}
+          button={
+            <Button
+              mode="bleed"
+              padding={2}
+              radius="full"
+              iconRight={ChevronDownIcon}
+              aria-label={`Market: ${marketName(shown)}`}
+            />
+          }
+          menu={
+            <Menu padding={1} style={{minWidth: 220}}>
+              {languages.map((language) => (
+                <MenuItem
+                  key={language.id}
+                  paddingX={3}
+                  paddingY={3}
+                  selected={language.id === current.id}
+                  onClick={() => void select(language)}
+                >
+                  <Flex align="center" gap={3}>
+                    <Emoji>{marketEmoji(language)}</Emoji>
+                    <Box flex={1} style={{minWidth: 0}}>
+                      <Text size={1} weight="medium" textOverflow="ellipsis">
+                        {marketName(language)}
+                      </Text>
+                    </Box>
+                    <Text size={1} muted>
+                      {languageCode(language)}
+                    </Text>
+                  </Flex>
+                </MenuItem>
+              ))}
+            </Menu>
+          }
+        />
+      </Card>
+      {/* The page's language: a badge, like the perspective switcher's read-only pill. */}
+      <StudioTooltip content={`Language: ${shown.title}`}>
+        <Card
+          border
+          radius="full"
+          tone="inherit"
+          flex="none"
+          role="status"
+          aria-label={`Language: ${shown.title}`}
+          className="preview-bar-language"
+          style={PILL_STYLE}
+        >
+          <Box padding={2} style={{userSelect: 'none'}}>
+            <Flex align="center" gap={2}>
+              <Text size={1}>
+                <TranslateIcon />
+              </Text>
+              <Text size={1} weight="medium">
+                {languageCode(shown)}
+              </Text>
+            </Flex>
+          </Box>
+        </Card>
       </StudioTooltip>
-    </span>
+    </Flex>
   )
 }

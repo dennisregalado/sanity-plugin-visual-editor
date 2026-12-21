@@ -261,7 +261,6 @@ export function SitePreviewBar({
                 basePath={data.basePath}
                 languages={languages}
                 path={path}
-                compact={!showLabels}
                 onNavigate={(href) => postToHost({type: 'sanity-visual-editor:navigate', href})}
                 onOpenChange={(open) => setOverflow('language', open)}
                 onHoverChange={(hovered) => setOverflow('language-button', hovered)}

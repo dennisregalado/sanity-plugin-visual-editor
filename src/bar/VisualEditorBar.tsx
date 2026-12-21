@@ -395,7 +395,6 @@ export function VisualEditorBar({
                 basePath={data.basePath}
                 languages={languages}
                 path={path}
-                compact={compact}
                 onNavigate={(href) => postToHost({type: 'sanity-visual-editor:navigate', href})}
                 onOpenChange={(open) => setOverflow('language', open)}
                 onHoverChange={(hovered) => setOverflow('language-button', hovered)}

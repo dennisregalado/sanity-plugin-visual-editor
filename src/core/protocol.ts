@@ -172,6 +172,13 @@ export type PreviewBarMessage =
    * `flash`: the editor just turned it on, so the page briefly outlines everything editable.
    */
   | {type: 'sanity-visual-editor:inspector'; active: boolean; flash?: boolean}
+  /**
+   * Visual Editor tool → framed site: the tool was hidden or shown. With Sanity's
+   * `reactActivityMode` the Studio keeps the tool mounted, hidden, while the editor is in another
+   * tool, and the framed page keeps running; hidden a while, it lets its live connection go, and
+   * takes it up again from where it was once shown.
+   */
+  | {type: 'sanity-visual-editor:visibility'; visible: boolean}
   /** Framed site → Visual Editor tool → bar: ⌘⇧I was pressed on the page; toggle the inspector. */
   | {type: 'sanity-visual-editor:toggle-inspector'}
   /**
@@ -230,6 +237,8 @@ export function isPreviewBarMessage(data: unknown): data is PreviewBarMessage {
       return 'href' in data && isRootRelative(data.href)
     case 'sanity-visual-editor:menu':
       return 'open' in data && typeof data.open === 'boolean'
+    case 'sanity-visual-editor:visibility':
+      return 'visible' in data && typeof data.visible === 'boolean'
     case 'sanity-visual-editor:path':
     case 'sanity-visual-editor:frame-path':
       // Root-relative only: the bar builds its Studio links from it.

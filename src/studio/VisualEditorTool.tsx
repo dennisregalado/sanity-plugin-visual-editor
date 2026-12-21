@@ -23,6 +23,7 @@ import {
   type CSSProperties,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -38,13 +39,19 @@ import {
   useDocumentStore,
   usePerspective,
   useSchema,
+  useTools,
   useWorkspace,
 } from 'sanity'
 import {
   DocumentPane,
   StructureToolProvider,
 } from 'sanity/_dangerously_use_private_internals_that_do_not_follow_semver/structure'
-import {PaneRouterContext, PresentationDocumentContext, WorkspaceContext} from 'sanity/_singletons'
+import {
+  MountedToolsContext,
+  PaneRouterContext,
+  PresentationDocumentContext,
+  WorkspaceContext,
+} from 'sanity/_singletons'
 import {useRouter} from 'sanity/router'
 import {PaneLayout} from 'sanity/structure'
 import {
@@ -58,6 +65,7 @@ import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
 import {studioModule} from '../bar/studio-module'
 import type {MoreMenuOptions} from '../bar/shell'
 import {paneWorkspaceFor} from './pane-workspace'
+import {studioHomePath} from './studio-home'
 import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
 import {firstDocumentLocation, type VisualEditorLocations} from './locations'
@@ -425,6 +433,12 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   basePathRef.current = basePath
   const routerRef = useRef(router)
   routerRef.current = router
+  // Exit goes back to the default tool as the editor left it, when the Studio kept it mounted.
+  const tools = useTools()
+  const {inactiveToolStates} = useContext(MountedToolsContext)
+  const homePathRef = useRef<() => string | null>(() => null)
+  homePathRef.current = () =>
+    studioHomePath(tools, basePath, tool.name, inactiveToolStates, window.location.search)
   const initialPath = useMemo(() => {
     const preview = new URLSearchParams(
       (router.state._searchParams as [string, string][] | undefined) ?? [],
@@ -491,7 +505,12 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   // Bumped by Retry: starts over (enabling preview mode again) with a new frame.
   const [attempt, setAttempt] = useState(0)
   const perspectiveStored = useRef(false)
+  // With `reactActivityMode` the Studio keeps the tool mounted while the editor is in another tool,
+  // and runs its effects again when it shows: the frame, kept too, stays on the page it was on.
+  const frameSrcRef = useRef(frameSrc)
+  frameSrcRef.current = frameSrc
   useEffect(() => {
+    if (frameSrcRef.current) return
     let cancelled = false
     async function start() {
       const stored = await storePerspective(studioSelectionRef.current).catch(() => false)
@@ -560,6 +579,21 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     (message: PreviewBarMessage) => siteFrame.current?.contentWindow?.postMessage(message, origin),
     [origin],
   )
+
+  // Hidden behind another tool (`reactActivityMode`), the framed page keeps running: tell it, so it
+  // lets its live connection go after a while, and takes it up again once shown. The frame is read
+  // here, not at cleanup: a hidden tool's refs are detached by then.
+  useEffect(() => {
+    const frame = siteFrame.current
+    if (!frame) return
+    const tell = (visible: boolean) =>
+      frame.contentWindow?.postMessage(
+        {type: 'sanity-visual-editor:visibility', visible} satisfies PreviewBarMessage,
+        origin,
+      )
+    tell(true)
+    return () => tell(false)
+  }, [frameSrc, attempt, origin])
 
   // Click-to-edit's labels and drift check for the framed page: the Studio's schema, and documents
   // in the Studio's perspective.
@@ -899,10 +933,12 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
         inspectorRef.current = message.active
         postToSite(message)
         break
-      case 'sanity-visual-editor:studio-home':
-        // The workspace's root, through the Studio's router (its default tool), no reload.
-        routerRef.current.navigateUrl({path: basePathRef.current || '/'})
+      case 'sanity-visual-editor:studio-home': {
+        // The default tool through the Studio's router, no reload: as the editor left it when the
+        // Studio kept it mounted (`studioHomeState`), otherwise the workspace's root.
+        routerRef.current.navigateUrl({path: homePathRef.current() ?? (basePathRef.current || '/')})
         break
+      }
       case 'sanity-visual-editor:studio-link':
         routerRef.current.navigateUrl({path: `${basePathRef.current}${message.path}`})
         break

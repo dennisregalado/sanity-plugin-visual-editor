@@ -6,7 +6,7 @@ vi.mock('@sanity/preview-url-secret/create-secret', () => ({
 }))
 
 import {createPreviewSecret} from '@sanity/preview-url-secret/create-secret'
-import {createLiveEditTransport} from '../src/studio/live-edit-transport'
+import {createLiveEditTransport, IDLE_CLOSE_MS} from '../src/studio/live-edit-transport'
 
 class FakeWebSocket {
   static OPEN = 1
@@ -207,6 +207,8 @@ describe('live-edit transport: a socket that stops answering', () => {
   test('the Studio becoming visible pings the open socket; online reopens a closed one now', async () => {
     installFetch()
     const live = await connected()
+    // A document form is open.
+    live.retain()
     document.dispatchEvent(new Event('visibilitychange'))
     expect(sockets()[0]!.sent).toEqual(['ping'])
     sockets()[0]!.message('pong')
@@ -287,5 +289,92 @@ describe('live-edit transport: session and fallbacks', () => {
     live.queue(doc('ABCD'), client, 'u1')
     await vi.advanceTimersByTimeAsync(0)
     expect(posts).toHaveLength(2)
+  })
+})
+
+/** The hub answers every ping, so only the idle timer can close the socket. */
+function answerPings(socket: FakeWebSocket) {
+  const send = socket.send.bind(socket)
+  socket.send = (data: string) => {
+    send(data)
+    if (data === 'ping') queueMicrotask(() => socket.message('pong'))
+  }
+}
+
+/** `connected()`, with a hub that answers pings. */
+async function idleTestConnected() {
+  const live = transport()
+  const ready = live.editSocket(client, 'u1')
+  answerPings(sockets()[0]!)
+  sockets()[0]!.open()
+  await ready
+  return live
+}
+
+describe('live-edit transport: no form open, no socket', () => {
+  test('a minute after the last form closes, the socket closes, and edits are not sent again', async () => {
+    const {posts} = installFetch()
+    const live = await idleTestConnected()
+    const release = live.retain()
+    live.queue(doc('A'), client, 'u1')
+    release()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS - 1)
+    expect(sockets()[0]!.closed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sockets()[0]!.closed).toBe(true)
+    // The ping timer went with it: nothing more is sent, and nothing reopens.
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(sockets()).toHaveLength(1)
+    expect(posts).toHaveLength(0)
+  })
+
+  test('a form opening within the minute keeps the socket', async () => {
+    installFetch()
+    const live = await idleTestConnected()
+    live.retain()()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS / 2)
+    const release = live.retain()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS)
+    expect(sockets()[0]!.closed).toBe(false)
+    release()
+  })
+
+  test('while no form is open, waking (visible, online) does not reopen it; the next form does', async () => {
+    installFetch()
+    const live = await idleTestConnected()
+    live.retain()()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS)
+    expect(sockets()[0]!.closed).toBe(true)
+    window.dispatchEvent(new Event('online'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(sockets()).toHaveLength(1)
+
+    live.retain()
+    void live.editSocket(client, 'u1')
+    expect(sockets()).toHaveLength(2)
+  })
+
+  test('a socket still opening when the minute is up closes once open', async () => {
+    installFetch()
+    const live = transport()
+    const release = live.retain()
+    const ready = live.editSocket(client, 'u1')
+    release()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS)
+    sockets()[0]!.open()
+    await ready
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sockets()[0]!.closed).toBe(true)
+  })
+
+  test('releasing twice counts once', async () => {
+    installFetch()
+    const live = await idleTestConnected()
+    const first = live.retain()
+    live.retain()
+    first()
+    first()
+    await vi.advanceTimersByTimeAsync(IDLE_CLOSE_MS)
+    expect(sockets()[0]!.closed).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 /**
- * The bar's market picker and language badge, as in Shopify's theme editor: a pill with the
+ * The bar's market picker and language label, as in Shopify's theme editor: a pill with the
  * page's market (its country's flag and code) that opens the site's other markets, and beside it
  * the language the page is in. Drawn like the perspective switcher, from `@sanity/ui`. Flags are
  * emoji, so nothing is loaded for them. Shown only for a site with `localization`.
@@ -47,7 +47,7 @@ function marketName(language: PreviewBarLanguage) {
   return regionNames?.of(language.country) ?? language.country
 }
 
-/** A language's code as the badge shows it: `EN`, `PT-BR`. */
+/** A language's code as the bar shows it: `EN`, `PT-BR`. */
 function languageCode(language: PreviewBarLanguage) {
   return language.id.toUpperCase()
 }

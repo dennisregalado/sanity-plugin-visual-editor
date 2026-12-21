@@ -1,5 +1,11 @@
 # sanity-plugin-visual-editor
 
+## 2.6.0
+
+### Minor Changes
+
+- bf4d272: In the Visual Editor tool, the document pane leaves out the document header's language filter (`sanity-plugin-markets`' market picker, or any other plugin's) while the preview bar shows its market picker, which switches the page and the pane together. Other Studio tools keep it, and sites without `localization` keep it everywhere.
+
 ## 2.5.0
 
 ### Minor Changes

@@ -65,6 +65,7 @@ import {type BarHost, PreviewBarView} from '../bar/PreviewBar'
 import {studioModule} from '../bar/studio-module'
 import type {MoreMenuOptions} from '../bar/shell'
 import {paneWorkspaceFor} from './pane-workspace'
+import {previewParamToFollow} from './preview-param'
 import {studioHomePath} from './studio-home'
 import {useStudioBarData} from './studio-bar-data'
 import type {LiveEditOptions} from './live-edit'
@@ -439,13 +440,15 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
   const homePathRef = useRef<() => string | null>(() => null)
   homePathRef.current = () =>
     studioHomePath(tools, basePath, tool.name, inactiveToolStates, window.location.search)
+  const previewParam = new URLSearchParams(
+    (router.state._searchParams as [string, string][] | undefined) ?? [],
+  ).get('preview')
+  /** The last `?preview=` the tool wrote or followed: any other value came from outside. */
+  const syncedPreviewParam = useRef(previewParam)
   const initialPath = useMemo(() => {
-    const preview = new URLSearchParams(
-      (router.state._searchParams as [string, string][] | undefined) ?? [],
-    ).get('preview')
     // Same-origin paths only: the page is framed under the tool's bar and goes to the site's
     // enable route as its redirect.
-    return sameOriginPath(preview) ?? options.previewUrl?.initial ?? '/'
+    return sameOriginPath(previewParam) ?? options.previewUrl?.initial ?? '/'
     // Only the first page: the frame navigates itself after that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -764,6 +767,7 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     const params = ((state._searchParams as [string, string][] | undefined) ?? []).filter(
       ([key]) => key !== 'preview',
     )
+    syncedPreviewParam.current = pagePath
     navigate({...state, _searchParams: [...params, ['preview', pagePath]]} as never, {
       replace: true,
     })
@@ -791,6 +795,16 @@ export function VisualEditorTool({tool}: {tool: Tool<VisualEditorToolOptions>}) 
     },
     [syncPreviewParam, postToSite],
   )
+
+  // A `?preview=` from outside moves the preview: a document's location link opens the tool the
+  // Studio kept mounted (`reactActivityMode`), which read the param only when it first mounted.
+  // Also runs when the kept tool shows again, after the link changed its state while hidden.
+  useEffect(() => {
+    if (previewParam === null || previewParam === syncedPreviewParam.current) return
+    const next = previewParamToFollow(previewParam, syncedPreviewParam.current, pathRef.current)
+    syncedPreviewParam.current = previewParam
+    if (next) navigatePreview(next)
+  }, [previewParam, navigatePreview])
 
   // `replaceCurrent` from the pane: the page's document moves the preview to the new document's
   // page (the pane follows); anything else is swapped in place.

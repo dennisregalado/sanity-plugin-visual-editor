@@ -107,6 +107,8 @@ export function ShareMenu({
   toolPath,
   setOverflow,
   external,
+  inline = false,
+  onSharingChange,
 }: {
   /** "Share this preview" was on when the bar loaded. */
   sharing: boolean
@@ -123,6 +125,10 @@ export function ShareMenu({
    * menu anchored to `anchor` while `open`.
    */
   external?: {open: boolean; anchor: HTMLElement | null; onClose: () => void}
+  /** Drawn in place, always open (a screen of the phone's sheet), and confirmed on the copy item. */
+  inline?: boolean
+  /** The switch was changed, for a parent that outlives this menu. */
+  onSharingChange?: (sharing: boolean) => void
 }) {
   const {basePath} = useBarData()
   const place = useBarPlacement()
@@ -130,7 +136,7 @@ export function ShareMenu({
   // In the Visual Editor the sharing state arrives after the bar mounts.
   useEffect(() => setSharing(initialSharing), [initialSharing])
   const [menuOpen, setOpen] = useState(false)
-  const open = external ? external.open : menuOpen
+  const open = inline || (external ? external.open : menuOpen)
   const externalOpen = external?.open ?? false
   const [toggling, setToggling] = useState<'enabling' | 'disabling' | null>(null)
   const [minting, setMinting] = useState(false)
@@ -168,10 +174,10 @@ export function ShareMenu({
 
   // The confirmation floats above the bar, so the host must stop clipping the frame meanwhile.
   useEffect(() => {
-    if (!confirmation) return
+    if (!confirmation || inline) return
     setOverflow('copy-confirmation', true)
     return () => setOverflow('copy-confirmation', false)
-  }, [confirmation, setOverflow])
+  }, [confirmation, inline, setOverflow])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
     if (!externalOpen) return
@@ -197,6 +203,7 @@ export function ShareMenu({
         setLink(null)
       }
       setSharing(enable)
+      onSharingChange?.(enable)
     } catch (err) {
       console.error('Preview bar: could not change preview sharing', err)
     } finally {
@@ -222,7 +229,7 @@ export function ShareMenu({
 
   const menu = (
     <Menu
-      style={{maxWidth: 248}}
+      style={inline ? undefined : {maxWidth: 248}}
       {...(external && {
         onClickOutside: external.onClose,
         onEscape: external.onClose,
@@ -277,6 +284,7 @@ export function ShareMenu({
             style={{
               position: 'relative',
               aspectRatio: '1 / 1',
+              ...(inline && {width: '100%', maxWidth: 200, marginInline: 'auto'}),
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -299,7 +307,7 @@ export function ShareMenu({
               </Text>
             )}
           </Card>
-          <Text muted size={1} as="div">
+          <Text muted size={1} as="div" align={inline ? 'center' : undefined}>
             Scan the QR Code to open the preview on your phone.
           </Text>
         </Stack>
@@ -309,10 +317,18 @@ export function ShareMenu({
         disabled={!url || toggling === 'disabling'}
         icon={CopyIcon}
         onClick={() => void copyLink()}
-        text="Copy preview link"
+        text={
+          inline && confirmation
+            ? confirmation === 'failed'
+              ? 'Copy failed'
+              : 'Link copied. Expires in 2 days.'
+            : 'Copy preview link'
+        }
       />
     </Menu>
   )
+
+  if (inline) return menu
 
   const confirmationContent = (
     <Flex align="center" gap={2} padding={3}>

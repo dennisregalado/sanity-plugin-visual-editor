@@ -61,6 +61,9 @@ export type {PreviewBarData}
 
 export const theme = buildTheme()
 
+/** Narrower than this (a phone), either bar shows its compact layout. */
+export const COMPACT_BAR_WIDTH = 540
+
 /** Shared bar chrome: scrollbar, home link, spinner, pane resizer, search row. */
 export const SHARED_BAR_CSS = `
 .preview-bar-search-layer * { pointer-events: auto; }
@@ -70,6 +73,9 @@ export const SHARED_BAR_CSS = `
 .preview-bar-start { display: flex; align-items: center; gap: 4px; flex: none; }
 .preview-bar-center { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .preview-bar-end { display: flex; align-items: center; gap: 4px; flex: none; }
+/* Phones: the perspective pill gives way before the buttons do. */
+.preview-bar-compact .preview-bar-perspective { flex: 0 1 auto !important; min-width: 0; }
+.preview-bar-compact .preview-bar-perspective > :nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-corner { background-color: transparent; }
 ::-webkit-scrollbar-thumb { background-clip: content-box; background-color: var(--card-border-color); border: 4px solid transparent; }

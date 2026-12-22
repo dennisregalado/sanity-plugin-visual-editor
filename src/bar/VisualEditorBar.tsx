@@ -46,6 +46,7 @@ import {
   useHostRefresh,
   type SetOverflow,
   useSearchShortcut,
+  COMPACT_BAR_WIDTH,
   useToolEditor,
   type PreviewBarClientOptions,
   type ToolEditorState,
@@ -62,10 +63,7 @@ const TOOL_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
 .visual-editor-bar { container-type: inline-size; }
 .visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
-/* Phones: the perspective pill gives way before the buttons do. */
 .visual-editor-bar-compact .preview-bar-start { flex: 0 1 auto; min-width: 0; }
-.visual-editor-bar-compact .preview-bar-perspective { flex: 0 1 auto !important; min-width: 0; }
-.visual-editor-bar-compact .preview-bar-perspective > :nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 @container (min-width: 760px) {
   .visual-editor-bar .preview-bar-layout {
     display: grid;
@@ -77,12 +75,10 @@ const TOOL_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 `
 
 /**
- * Narrower than this (a phone), the bar keeps Exit, "…", the perspective, go-to-page, the
+ * Below `COMPACT_BAR_WIDTH` (a phone), the bar keeps Exit, "…", the perspective, go-to-page, the
  * inspector and Edit in the row: the page picker shrinks to a search button, "Create new document"
  * and Share move into "…", and the viewport menu goes (the frame is already a phone's width).
  */
-export const COMPACT_BAR_WIDTH = 540
-
 export function VisualEditorBar({
   data,
   options,
@@ -337,7 +333,7 @@ export function VisualEditorBar({
         padding={3}
         borderBottom
         ref={setBarElement}
-        className={`preview-bar-card visual-editor-bar${compact ? ' visual-editor-bar-compact' : ''}`}
+        className={`preview-bar-card visual-editor-bar${compact ? ' preview-bar-compact visual-editor-bar-compact' : ''}`}
         style={{width: '100%'}}
       >
         <div className="preview-bar-layout">
@@ -406,6 +402,7 @@ export function VisualEditorBar({
                 onNavigate={(href) => postToHost({type: 'sanity-visual-editor:navigate', href})}
                 onOpenChange={(open) => setOverflow('language', open)}
                 onHoverChange={(hovered) => setOverflow('language-button', hovered)}
+                compact={compact}
               />
             )}
           </div>

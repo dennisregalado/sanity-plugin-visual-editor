@@ -9,7 +9,7 @@ import SearchIcon from '@sanity/icons/Search'
 import TranslateIcon from '@sanity/icons/Translate'
 import {Box, Button, Card, Flex, Text, TextInput} from '@sanity/ui'
 import {Menu, MenuButton, MenuItem} from '@sanity/ui/menu'
-import {useEffect, useState} from 'react'
+import {type ComponentProps, useEffect, useState} from 'react'
 import {
   countryFlag,
   languageOfPath,
@@ -24,7 +24,7 @@ import {StudioTooltip} from './StudioTooltip'
 const DEFAULT_MARKET_EMOJI = '🌐'
 
 /** A market's emoji: its `icon`, else its country's flag, else a globe. */
-function marketEmoji(language: PreviewBarLanguage) {
+export function marketEmoji(language: PreviewBarLanguage) {
   if (language.icon) return language.icon
   return language.country ? countryFlag(language.country) : DEFAULT_MARKET_EMOJI
 }
@@ -37,7 +37,7 @@ function marketCode(language: PreviewBarLanguage) {
 let regionNames: Intl.DisplayNames | null | undefined
 
 /** A market's name in the menu: its country's English name, else its language's title. */
-function marketName(language: PreviewBarLanguage) {
+export function marketName(language: PreviewBarLanguage) {
   if (!language.country) return language.title
   if (regionNames === undefined) {
     try {
@@ -50,12 +50,12 @@ function marketName(language: PreviewBarLanguage) {
 }
 
 /** A language's code as the bar shows it: `EN`, `PT-BR`. */
-function languageCode(language: PreviewBarLanguage) {
+export function languageCode(language: PreviewBarLanguage) {
   return language.id.toUpperCase()
 }
 
 /** An emoji in a size-1 text row, the width of an icon. */
-function Emoji({children}: {children: string}) {
+export function Emoji({children}: {children: string}) {
   return (
     <Text size={1}>
       <span aria-hidden style={{display: 'inline-block', minWidth: '1.2em', textAlign: 'center'}}>
@@ -115,7 +115,77 @@ async function pathInLanguage(
   }
 }
 
-/** The perspective switcher's pill: a bordered round card, 2px padding and gap, -3px margin. */
+/** The page's market, and switching to another: `shown` is the target while a switch is pending. */
+export function useMarketSwitch({
+  basePath,
+  languages,
+  path,
+  onNavigate,
+}: {
+  basePath: string
+  languages: PreviewBarLanguage[]
+  path: string | null
+  onNavigate: (href: string) => void
+}) {
+  const [pending, setPending] = useState<string | null>(null)
+  const current = languageOfPath(path ?? '/', languages) ?? languages[0]
+  // The page changed: the switch is done
+  useEffect(() => setPending(null), [path])
+
+  async function select(language: PreviewBarLanguage) {
+    if (language.id === current.id || path === null) return
+    setPending(language.id)
+    onNavigate(await pathInLanguage(basePath, path, language, languages))
+  }
+
+  return {
+    current,
+    shown: languages.find((language) => language.id === pending) ?? current,
+    select,
+  }
+}
+
+/**
+ * The phone bar's one market control: the market pill with the page's language for its label
+ * (`🇺🇸 EN ⌄`), all of it one button.
+ */
+export function CompactMarketButton({
+  language,
+  flagOnly = false,
+  ...props
+}: {language: PreviewBarLanguage; flagOnly?: boolean} & Omit<ComponentProps<typeof Button>, 'as'>) {
+  return (
+    <Card
+      border
+      radius="full"
+      tone="inherit"
+      flex="none"
+      className="preview-bar-market"
+      style={PILL_STYLE}
+    >
+      <span className="preview-bar-avatar" aria-hidden>
+        {marketEmoji(language)}
+      </span>
+      {!flagOnly && (
+        <Box padding={2} style={{userSelect: 'none'}} aria-hidden>
+          <Text size={1} weight="medium" as="div">
+            {languageCode(language)}
+          </Text>
+        </Box>
+      )}
+      <Button
+        className="preview-bar-pill-button"
+        mode="bleed"
+        padding={2}
+        radius="full"
+        iconRight={ChevronDownIcon}
+        aria-label={`Market: ${marketName(language)}, language: ${language.title}`}
+        {...props}
+      />
+    </Card>
+  )
+}
+
 /** More markets than this, and the picker gets a search field, like the perspective switcher's. */
 export const MARKET_SEARCH_THRESHOLD = 3
 
@@ -138,6 +208,8 @@ export function LanguageMenu({
   onNavigate,
   onOpenChange,
   onHoverChange,
+  compact = false,
+  flagOnly = false,
 }: {
   basePath: string
   languages: PreviewBarLanguage[]
@@ -145,23 +217,18 @@ export function LanguageMenu({
   onNavigate: (href: string) => void
   onOpenChange: (open: boolean) => void
   onHoverChange: (hovered: boolean) => void
+  /** On a phone: one `🇺🇸 EN ⌄` pill in place of the pill and the language label. */
+  compact?: boolean
+  /** With `compact`: the flag without the language code, where even that is too wide. */
+  flagOnly?: boolean
 }) {
   const place = useBarPlacement()
-  const [pending, setPending] = useState<string | null>(null)
+  const {current, shown, select} = useMarketSwitch({basePath, languages, path, onNavigate})
   const [filter, setFilter] = useState('')
   const searchable = languages.length > MARKET_SEARCH_THRESHOLD
   const visible = searchable
     ? languages.filter((language) => marketMatches(language, filter))
     : languages
-  const current = languageOfPath(path ?? '/', languages) ?? languages[0]
-  // The page changed: the switch is done
-  useEffect(() => setPending(null), [path])
-
-  async function select(language: PreviewBarLanguage) {
-    if (language.id === current.id || path === null) return
-    setPending(language.id)
-    onNavigate(await pathInLanguage(basePath, path, language, languages))
-  }
 
   const renderMarket = (language: PreviewBarLanguage) => (
     <MenuItem
@@ -185,7 +252,91 @@ export function LanguageMenu({
     </MenuItem>
   )
 
-  const shown = languages.find((language) => language.id === pending) ?? current
+  const menuButton = (
+    <MenuButton
+      id="preview-bar-market"
+      onOpen={() => onOpenChange(true)}
+      onClose={() => {
+        setFilter('')
+        onOpenChange(false)
+      }}
+      popover={{
+        animate: true,
+        placement: place('top-start'),
+        fallbackPlacements: [place('top-end')],
+        portal: true,
+        constrainSize: true,
+        tone: 'default',
+        zOffset: 3000,
+      }}
+      button={
+        compact ? (
+          <CompactMarketButton language={shown} flagOnly={flagOnly} />
+        ) : (
+          <Button
+            className="preview-bar-oversized"
+            mode="bleed"
+            padding={2}
+            radius="full"
+            iconRight={ChevronDownIcon}
+            aria-label={`Market: ${marketName(shown)}`}
+          />
+        )
+      }
+      menu={
+        searchable ? (
+          // The perspective switcher's menu: a search field over the list, at a fixed width
+          <Menu padding={0} style={{width: 280, maxWidth: 'calc(100vw - 16px)'}}>
+            <Box padding={2} style={{borderBottom: '1px solid var(--card-border-color)'}}>
+              <TextInput
+                fontSize={1}
+                radius={2}
+                icon={SearchIcon}
+                placeholder="Find a market"
+                aria-label="Find a market"
+                value={filter}
+                onChange={(event) => setFilter(event.currentTarget.value)}
+                onKeyDown={(event) => event.stopPropagation()}
+              />
+            </Box>
+            {/* Only the list scrolls, so the search field stays put; about five rows show.
+                    The cap is on a block box: on the flex column itself the rows would shrink. */}
+            <Box style={{maxHeight: MARKET_LIST_MAX_HEIGHT, overflowY: 'auto'}}>
+              <Flex direction="column" gap={1} padding={1}>
+                {visible.map(renderMarket)}
+                {visible.length === 0 && (
+                  <Box padding={3}>
+                    <Text size={1} muted>
+                      No markets match
+                    </Text>
+                  </Box>
+                )}
+              </Flex>
+            </Box>
+          </Menu>
+        ) : (
+          <Menu padding={1} style={{minWidth: 220}}>
+            {languages.map(renderMarket)}
+          </Menu>
+        )
+      }
+    />
+  )
+
+  if (compact) {
+    return (
+      <span
+        style={{display: 'flex', flex: 'none'}}
+        onMouseEnter={() => onHoverChange(true)}
+        onMouseLeave={() => onHoverChange(false)}
+        onFocus={() => onHoverChange(true)}
+        onBlur={() => onHoverChange(false)}
+      >
+        {menuButton}
+      </span>
+    )
+  }
+
   return (
     <Flex
       align="center"
@@ -216,70 +367,7 @@ export function LanguageMenu({
             </Text>
           </Box>
         </AnimatedTextWidth>
-        <MenuButton
-          id="preview-bar-market"
-          onOpen={() => onOpenChange(true)}
-          onClose={() => {
-            setFilter('')
-            onOpenChange(false)
-          }}
-          popover={{
-            animate: true,
-            placement: place('top-start'),
-            fallbackPlacements: [place('top-end')],
-            portal: true,
-            constrainSize: true,
-            tone: 'default',
-            zOffset: 3000,
-          }}
-          button={
-            <Button
-              className="preview-bar-oversized"
-              mode="bleed"
-              padding={2}
-              radius="full"
-              iconRight={ChevronDownIcon}
-              aria-label={`Market: ${marketName(shown)}`}
-            />
-          }
-          menu={
-            searchable ? (
-              // The perspective switcher's menu: a search field over the list, at a fixed width
-              <Menu padding={0} style={{width: 280, maxWidth: 'calc(100vw - 16px)'}}>
-                <Box padding={2} style={{borderBottom: '1px solid var(--card-border-color)'}}>
-                  <TextInput
-                    fontSize={1}
-                    radius={2}
-                    icon={SearchIcon}
-                    placeholder="Find a market"
-                    aria-label="Find a market"
-                    value={filter}
-                    onChange={(event) => setFilter(event.currentTarget.value)}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  />
-                </Box>
-                {/* Only the list scrolls, so the search field stays put; about five rows show.
-                    The cap is on a block box: on the flex column itself the rows would shrink. */}
-                <Box style={{maxHeight: MARKET_LIST_MAX_HEIGHT, overflowY: 'auto'}}>
-                  <Flex direction="column" gap={1} padding={1}>
-                    {visible.map(renderMarket)}
-                    {visible.length === 0 && (
-                      <Box padding={3}>
-                        <Text size={1} muted>
-                          No markets match
-                        </Text>
-                      </Box>
-                    )}
-                  </Flex>
-                </Box>
-              </Menu>
-            ) : (
-              <Menu padding={1} style={{minWidth: 220}}>
-                {languages.map(renderMarket)}
-              </Menu>
-            )
-          }
-        />
+        {menuButton}
       </Card>
       {/* The page's language: plain, muted text, so the picker stays the one control. */}
       <StudioTooltip content={`Language: ${shown.title}`}>

@@ -162,13 +162,109 @@ test.describe('signed-in editor', () => {
   })
 })
 
-test.describe('narrow window', () => {
+/** The markets the phone tests give the bar. French is the examples' `/pages`, which exist. */
+const MARKETS = [
+  {id: 'en', title: 'English', icon: '🇺🇸', country: 'US', prefix: ''},
+  {id: 'fr', title: 'French', icon: '🇫🇷', country: 'FR', prefix: '/pages'},
+]
+
+/**
+ * Gives the bar's data two markets, as `localization` would. No example has pages in several
+ * languages, so the bar page's `languages: null` is rewritten on its way to the browser, which works
+ * where the page's data is written out as an object literal (SvelteKit) or JSON (Next.js).
+ */
+async function withMarkets(page: Page) {
+  // Chromium counts a page the test answered as remote, and keeps it from `next dev`'s socket, which
+  // its client waits for.
+  await page.context().grantPermissions(['local-network-access'])
+  await page.route(
+    (url) => url.pathname === '/__visual-editor',
+    async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace(
+        /(\\?"?)languages\1:null/g,
+        (_, quote: string) =>
+          `${quote}languages${quote}:${quote.startsWith('\\') ? JSON.stringify(JSON.stringify(MARKETS)).slice(1, -1) : JSON.stringify(MARKETS)}`,
+      )
+      await route.fulfill({response, body})
+    },
+  )
+  await page.route('**/__visual-editor/language?*', (route) =>
+    route.fulfill({json: {href: '/pages/about', translated: true}}),
+  )
+}
+
+/** The bar's controls, left to right, none over another or past the window's edge. */
+async function expectNoOverlap(page: Page) {
+  const boxes = await barNav(page).evaluate((nav) =>
+    [
+      ...nav.querySelectorAll(
+        '.preview-bar-start > *, .preview-bar-center > *, .preview-bar-end > *',
+      ),
+    ]
+      .map((element) => element.getBoundingClientRect())
+      .filter((box) => box.width > 0)
+      .map((box) => ({left: box.left, right: box.right})),
+  )
+  boxes.forEach((box, index) => {
+    const end = boxes[index + 1]?.left ?? page.viewportSize()!.width
+    expect(box.right, `control ${index + 1}`).toBeLessThanOrEqual(end)
+  })
+}
+
+test.describe('phone', () => {
   test.use({viewport: {width: 390, height: 720}})
 
-  test('bar without labels', async ({page, target}) => {
+  test('bar and menu of a site without markets', async ({page, target}) => {
     await enterPreview(page, target)
     await isolateBar(page, target)
     await expectBar(page, target, 'bar-narrow')
+    await expectNoOverlap(page)
+
+    await barNav(page).getByRole('button', {name: 'More preview options'}).click()
+    const dialog = bar(page).getByRole('dialog', {name: 'Preview'})
+    await expect(dialog.getByRole('menuitem')).toHaveText([
+      'Share preview',
+      'Hide bar',
+      'Exit preview',
+    ])
+    await dialog.getByRole('menuitem', {name: 'Share preview'}).click()
+    await expect(bar(page).locator('svg > title')).toHaveText(/^A QR Code which encodes the URL: /)
+    await page.keyboard.press('Escape')
+    await expect(bar(page).getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('bar and menu with markets', async ({page, target}) => {
+    test.skip(
+      !['sveltekit', 'next'].includes(target.name),
+      "the bar page's data can't be rewritten on the way (see withMarkets)",
+    )
+    await withMarkets(page)
+    await enterPreview(page, target)
+    const market = barNav(page).getByRole('button', {name: /^Market: /})
+    await expect(market).toHaveAccessibleName('Market: United States, language: English')
+    await expect(barNav(page).getByRole('button', {name: 'More preview options'})).toHaveCount(0)
+    await expectNoOverlap(page)
+    await choosePerspective(page, 'Drafts', RELEASE_TITLE)
+    await page.setViewportSize({width: 360, height: 720})
+    await expectNoOverlap(page)
+    await page.setViewportSize({width: 390, height: 720})
+
+    await isolateBar(page, target)
+    await expectBar(page, target, 'bar-phone-markets')
+    await market.click()
+    const dialog = bar(page).getByRole('dialog')
+    await expect(dialog.getByRole('menuitem')).toHaveCount(4)
+    await parkPointer(page)
+    await expect(page).toHaveScreenshot(`phone-menu-${target.barPosition}.png`)
+
+    await dialog.getByRole('menuitem', {name: /United States/}).click()
+    await dialog.getByRole('menuitem', {name: /France/}).click()
+    await expect(page).toHaveURL('/pages/about')
+    await expect(
+      barNav(page).getByRole('button', {name: 'Market: France, language: French'}),
+    ).toBeVisible()
+    await expect(bar(page).getByRole('dialog')).toHaveCount(0)
   })
 })
 

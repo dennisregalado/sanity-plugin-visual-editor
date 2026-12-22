@@ -41,7 +41,14 @@ export function Logo({logo, size = 'small'}: {logo: string; size?: 'small' | 'la
       <span
         aria-hidden="true"
         className="preview-bar-logo"
-        style={{display: 'flex', width: 22, height: 23, color: 'var(--card-fg-color)'}}
+        style={{
+          display: 'flex',
+          // A mark shorter than the Studio's own (a wordmark) stands on the bar's centre line
+          alignItems: 'center',
+          width: 22,
+          height: 23,
+          color: 'var(--card-fg-color)',
+        }}
         dangerouslySetInnerHTML={{__html: logo}}
       />
     )

@@ -3,8 +3,9 @@ import EyeClosedIcon from '@sanity/icons/EyeClosed'
 import LeaveIcon from '@sanity/icons/Leave'
 import {Button, Card} from '@sanity/ui'
 import {Menu, MenuButton} from '@sanity/ui/menu'
-import {useCallback, useContext, useEffect, useRef, useState} from 'react'
+import {useCallback, type ReactNode, useContext, useEffect, useRef, useState} from 'react'
 import type {PreviewBarData} from '../core/data'
+import type {PreviewBarLanguage} from '../core/languages'
 import {
   parsePerspective,
   perspectiveTone,
@@ -19,13 +20,15 @@ import {
   usePerspectiveSwitch,
   type DocumentVersions,
 } from './PerspectiveMenu'
-import {LanguageMenu, useBarLanguages} from './LanguageMenu'
+import {CompactMarketButton, LanguageMenu, useBarLanguages, useMarketSwitch} from './LanguageMenu'
+import {PREVIEW_SHEET_CSS, PreviewSheet} from './PreviewSheet'
 import {StudioMenuItem} from './StudioMenuItem'
 import {StudioTooltip} from './StudioTooltip'
 import {ShareMenu, type StudioSharingClient} from './ShareMenu'
 import {StudioLayer} from './StudioLayer'
 import {
   BarProviders,
+  COMPACT_BAR_WIDTH,
   Brand,
   overflowWhileHovered,
   postToHost,
@@ -51,7 +54,7 @@ import {DEFAULT_VISUAL_EDITOR_TOOL, editActionFor, visualEditorToolFor} from './
 /** `<basePath>/document`'s answer: the page's document and its versions' timestamps. */
 type PageDocument = {_id: string; _type: string} & Partial<DocumentVersions>
 
-const SITE_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
+const SITE_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}${PREVIEW_SHEET_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -60,11 +63,10 @@ const SITE_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .site-preview-bar.preview-bar-wide .preview-bar-end { justify-self: end; }
 `
 
-function MoreMenu({setOverflow}: {setOverflow: SetOverflow}) {
+/** Leaves preview mode, then reruns the page's queries, which removes the bar. */
+function useExitPreview() {
   const {basePath} = useBarData()
-  const place = useBarPlacement()
   const [exiting, setExiting] = useState(false)
-  const [open, setOpen] = useState(false)
 
   async function exitPreview() {
     setExiting(true)
@@ -77,6 +79,81 @@ function MoreMenu({setOverflow}: {setOverflow: SetOverflow}) {
       setExiting(false)
     }
   }
+
+  return {exiting, exitPreview}
+}
+
+function hideBar() {
+  postToHost({type: 'sanity-visual-editor:hide'})
+}
+
+/**
+ * The phone bar's one menu: a `🇺🇸 EN ⌄` pill ("…" for a site without markets) that opens
+ * the dialog with the market, sharing and the "…" menu's actions.
+ */
+function PhoneMenu({
+  languages,
+  path,
+  share,
+  setOverflow,
+}: {
+  languages: PreviewBarLanguage[] | null
+  path: string | null
+  share: ReactNode | null
+  setOverflow: SetOverflow
+}) {
+  const {basePath} = useBarData()
+  const [open, setOpen] = useState(false)
+  const {exiting, exitPreview} = useExitPreview()
+  const {shown, select} = useMarketSwitch({
+    basePath,
+    languages: languages ?? [],
+    path,
+    onNavigate: (href) => postToHost({type: 'sanity-visual-editor:navigate', href}),
+  })
+  useEffect(() => {
+    if (!open) return
+    setOverflow('sheet', true)
+    return () => setOverflow('sheet', false)
+  }, [open, setOverflow])
+
+  const button = {
+    'aria-haspopup': 'dialog' as const,
+    'aria-expanded': open,
+    selected: open,
+    onClick: () => setOpen((current) => !current),
+  }
+  return (
+    <>
+      {languages ? (
+        <CompactMarketButton language={shown} {...button} />
+      ) : (
+        <Button
+          mode="bleed"
+          padding={2}
+          icon={EllipsisHorizontalIcon}
+          aria-label="More preview options"
+          {...button}
+        />
+      )}
+      {open && (
+        <PreviewSheet
+          markets={languages && {languages, shown, select: (language) => void select(language)}}
+          share={share}
+          exiting={exiting}
+          onExit={() => void exitPreview()}
+          onHide={hideBar}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+
+function MoreMenu({setOverflow}: {setOverflow: SetOverflow}) {
+  const place = useBarPlacement()
+  const {exiting, exitPreview} = useExitPreview()
+  const [open, setOpen] = useState(false)
 
   return (
     <span style={{display: 'flex'}} {...overflowWhileHovered('more-button', setOverflow)}>
@@ -110,11 +187,7 @@ function MoreMenu({setOverflow}: {setOverflow: SetOverflow}) {
             }
             menu={
               <Menu padding={1}>
-                <StudioMenuItem
-                  icon={EyeClosedIcon}
-                  text="Hide bar"
-                  onClick={() => postToHost({type: 'sanity-visual-editor:hide'})}
-                />
+                <StudioMenuItem icon={EyeClosedIcon} text="Hide bar" onClick={hideBar} />
                 <StudioMenuItem
                   icon={LeaveIcon}
                   text="Exit preview"
@@ -199,6 +272,7 @@ export function SitePreviewBar({
       cancelled = true
     }
   }, [guest, data.pageDocuments, data.basePath, path])
+  const [sharing, setSharing] = useState(data.sharing)
   const languages = useBarLanguages(data.basePath, data.languages)
 
   function closeStudioSearch() {
@@ -242,6 +316,18 @@ export function SitePreviewBar({
   const studioPerspective = editorParams.toString()
   editorParams.set('preview', path ?? '/')
   const wideLayout = barWidth >= 1024
+  const compact = barWidth < COMPACT_BAR_WIDTH
+  // Guests on a shared link can't mint links of their own (the server refuses them).
+  const canShare = data.links && !data.guest
+  const shareProps = {
+    sharing,
+    onSharingChange: setSharing,
+    path: path ?? '/',
+    perspectiveKey: serializePerspective(perspective),
+    studio: signedIn ? studioSharing : null,
+    toolPath: `${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? DEFAULT_VISUAL_EDITOR_TOOL}`,
+    setOverflow,
+  }
 
   return (
     <div
@@ -266,7 +352,7 @@ export function SitePreviewBar({
         className={
           wideLayout
             ? 'preview-bar-card site-preview-bar preview-bar-wide'
-            : 'preview-bar-card site-preview-bar'
+            : `preview-bar-card site-preview-bar${compact ? ' preview-bar-compact' : ''}`
         }
         style={{width: '100%'}}
       >
@@ -302,7 +388,7 @@ export function SitePreviewBar({
                   : undefined
               }
             />
-            {languages && (
+            {languages && !compact && (
               <LanguageMenu
                 basePath={data.basePath}
                 languages={languages}
@@ -315,18 +401,19 @@ export function SitePreviewBar({
           </div>
           <div className="preview-bar-end">
             {offline && <LiveStatusIcon setOverflow={setOverflow} />}
-            {/* Guests on a shared link can't mint links of their own (the server refuses them). */}
-            {data.links && !data.guest && (
-              <ShareMenu
-                sharing={data.sharing}
-                path={path ?? '/'}
-                perspectiveKey={serializePerspective(perspective)}
-                studio={signedIn ? studioSharing : null}
-                toolPath={`${data.studioPath.replace(/\/$/, '')}/${visualEditorTool ?? DEFAULT_VISUAL_EDITOR_TOOL}`}
+            {compact ? (
+              <PhoneMenu
+                languages={languages}
+                path={path}
+                share={canShare ? <ShareMenu {...shareProps} inline /> : null}
                 setOverflow={setOverflow}
               />
+            ) : (
+              <>
+                {canShare && <ShareMenu {...shareProps} />}
+                <MoreMenu setOverflow={setOverflow} />
+              </>
             )}
-            <MoreMenu setOverflow={setOverflow} />
             {editAction && (
               <span style={{display: 'flex'}} {...overflowWhileHovered('edit-button', setOverflow)}>
                 <StudioTooltip content="Edit this page">

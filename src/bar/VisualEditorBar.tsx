@@ -59,11 +59,15 @@ import {
   useLiveStatus,
 } from './LiveStatus'
 
+/** Narrower than this, the phone bar's market pill is its flag alone. */
+const MARKET_CODE_BAR_WIDTH = 385
+
 const TOOL_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 .visual-editor-bar .preview-bar-layout { gap: 6px; }
 .visual-editor-bar { container-type: inline-size; }
 .visual-editor-bar .preview-bar-center { justify-content: center; width: 100%; }
 .visual-editor-bar-compact .preview-bar-start { flex: 0 1 auto; min-width: 0; }
+.visual-editor-bar-compact .preview-bar-center { flex: 1 0 auto; width: auto; justify-content: flex-end; }
 @container (min-width: 760px) {
   .visual-editor-bar .preview-bar-layout {
     display: grid;
@@ -77,7 +81,8 @@ const TOOL_BAR_CSS = `${SHARED_BAR_CSS}${LIVE_STATUS_CSS}
 /**
  * Below `COMPACT_BAR_WIDTH` (a phone), the bar keeps Exit, "…", the perspective, go-to-page, the
  * inspector and Edit in the row: the page picker shrinks to a search button, "Create new document"
- * and Share move into "…", and the viewport menu goes (the frame is already a phone's width).
+ * and Share move into "…", and the viewport menu goes (the frame is already a phone's width). On a
+ * site with markets the search button makes room for the market pill, as "Go to page" in "…".
  */
 export function VisualEditorBar({
   data,
@@ -365,6 +370,7 @@ export function VisualEditorBar({
                   : undefined
               }
               onShare={compact && data.links ? () => setCompactShareOpen(true) : undefined}
+              onGoToPage={compact && data.search && languages ? openSearch : undefined}
             />
             <PerspectiveMenu
               releases={data.releases}
@@ -403,12 +409,13 @@ export function VisualEditorBar({
                 onOpenChange={(open) => setOverflow('language', open)}
                 onHoverChange={(hovered) => setOverflow('language-button', hovered)}
                 compact={compact}
+                flagOnly={barWidth < MARKET_CODE_BAR_WIDTH}
               />
             )}
           </div>
           <div className="preview-bar-end">
             {offline && <LiveStatusIcon setOverflow={setOverflow} />}
-            {data.search && compact && (
+            {data.search && compact && !languages && (
               <span style={{display: 'flex'}} {...overflowWhileHovered('page-picker', setOverflow)}>
                 <StudioTooltip content="Go to page" hotkeys={['Mod', 'K']}>
                   <Button
@@ -540,6 +547,7 @@ function MoreMenu({
   anchorRef,
   onNewDocument,
   onShare,
+  onGoToPage,
 }: {
   path: string | null
   menu?: PreviewBarClientOptions['menu']
@@ -549,6 +557,8 @@ function MoreMenu({
   /** On a phone, the bar's "+" and Share buttons, as items. */
   onNewDocument?: () => void
   onShare?: () => void
+  /** On a phone, for a site with markets: the bar's search button, as an item. */
+  onGoToPage?: () => void
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -588,7 +598,14 @@ function MoreMenu({
             menu={
               <Menu padding={1}>
                 <StudioMenuItem icon={EyeOpenIcon} text="View" href={path ?? '/'} />
-                {(onNewDocument || onShare) && <MenuDivider />}
+                {(onGoToPage || onNewDocument || onShare) && <MenuDivider />}
+                {onGoToPage && (
+                  <StudioMenuItem
+                    icon={SearchIcon}
+                    text="Go to page"
+                    onClick={() => requestAnimationFrame(onGoToPage)}
+                  />
+                )}
                 {onNewDocument && (
                   <StudioMenuItem
                     icon={AddIcon}

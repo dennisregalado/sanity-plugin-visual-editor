@@ -151,8 +151,9 @@ export function useMarketSwitch({
  */
 export function CompactMarketButton({
   language,
+  flagOnly = false,
   ...props
-}: {language: PreviewBarLanguage} & Omit<ComponentProps<typeof Button>, 'as'>) {
+}: {language: PreviewBarLanguage; flagOnly?: boolean} & Omit<ComponentProps<typeof Button>, 'as'>) {
   return (
     <Card
       border
@@ -165,11 +166,13 @@ export function CompactMarketButton({
       <span className="preview-bar-avatar" aria-hidden>
         {marketEmoji(language)}
       </span>
-      <Box padding={2} style={{userSelect: 'none'}} aria-hidden>
-        <Text size={1} weight="medium" as="div">
-          {languageCode(language)}
-        </Text>
-      </Box>
+      {!flagOnly && (
+        <Box padding={2} style={{userSelect: 'none'}} aria-hidden>
+          <Text size={1} weight="medium" as="div">
+            {languageCode(language)}
+          </Text>
+        </Box>
+      )}
       <Button
         className="preview-bar-pill-button"
         mode="bleed"
@@ -206,6 +209,7 @@ export function LanguageMenu({
   onOpenChange,
   onHoverChange,
   compact = false,
+  flagOnly = false,
 }: {
   basePath: string
   languages: PreviewBarLanguage[]
@@ -215,6 +219,8 @@ export function LanguageMenu({
   onHoverChange: (hovered: boolean) => void
   /** On a phone: one `🇺🇸 EN ⌄` pill in place of the pill and the language label. */
   compact?: boolean
+  /** With `compact`: the flag without the language code, where even that is too wide. */
+  flagOnly?: boolean
 }) {
   const place = useBarPlacement()
   const {current, shown, select} = useMarketSwitch({basePath, languages, path, onNavigate})
@@ -265,7 +271,7 @@ export function LanguageMenu({
       }}
       button={
         compact ? (
-          <CompactMarketButton language={shown} />
+          <CompactMarketButton language={shown} flagOnly={flagOnly} />
         ) : (
           <Button
             className="preview-bar-oversized"

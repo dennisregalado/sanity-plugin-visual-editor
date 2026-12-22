@@ -88,8 +88,8 @@ function hideBar() {
 }
 
 /**
- * The phone bar's one menu: a `🇺🇸 | EN` button ("…" for a site without markets) that opens the
- * sheet with the market, sharing and the "…" menu's actions.
+ * The phone bar's one menu: a `🇺🇸 EN ⌄` pill ("…" for a site without markets) that opens
+ * the dialog with the market, sharing and the "…" menu's actions.
  */
 function PhoneMenu({
   languages,

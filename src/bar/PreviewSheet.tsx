@@ -1,27 +1,17 @@
 /**
- * The site bar's sheet on a phone, after Shopify's preview bar: "View as" (the page's market and
- * language) over the bar's actions, with the market list and sharing as screens of their own. It
- * rises from the bottom of the window (above a bottom bar, which stays in view) over a dimmed page.
+ * The site bar's menu on a phone: the page's market over the bar's actions, with the market list
+ * and sharing as screens of their own. Drawn with the Studio's parts: Sanity UI's `Dialog`, at the
+ * bottom of the window (above a bottom bar, which stays in view), and the Studio's menu items.
  */
-import CheckmarkIcon from '@sanity/icons/Checkmark'
-import ChevronLeftIcon from '@sanity/icons/ChevronLeft'
+import ArrowLeftIcon from '@sanity/icons/ArrowLeft'
 import ChevronRightIcon from '@sanity/icons/ChevronRight'
-import CloseIcon from '@sanity/icons/Close'
 import EyeClosedIcon from '@sanity/icons/EyeClosed'
 import LeaveIcon from '@sanity/icons/Leave'
 import SearchIcon from '@sanity/icons/Search'
 import ShareIcon from '@sanity/icons/Share'
-import TranslateIcon from '@sanity/icons/Translate'
-import {Box, Button, Card, Flex, Layer, Text, TextInput} from '@sanity/ui'
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import {Box, Button, Dialog, Flex, Text, TextInput} from '@sanity/ui'
+import {Menu, MenuDivider} from '@sanity/ui/menu'
+import {type ReactNode, useContext, useEffect, useRef, useState} from 'react'
 import type {PreviewBarLanguage} from '../core/languages'
 import {PREVIEW_BAR_HEIGHT} from '../core/protocol'
 import {BarPositionContext} from './context'
@@ -32,86 +22,40 @@ import {
   marketMatches,
   marketName,
 } from './LanguageMenu'
+import {StudioMenuItem} from './StudioMenuItem'
 
 export const PREVIEW_SHEET_CSS = `
-.preview-sheet-scrim { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, 0.5); animation: preview-sheet-fade 0.2s ease-out; }
-.preview-sheet { position: fixed; left: 0; right: 0; z-index: 2001; display: flex; flex-direction: column; max-height: min(75%, 560px); overflow: hidden; border-radius: 12px 12px 0 0; outline: none; animation: preview-sheet-rise 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.preview-sheet-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; flex: none; padding: 12px; }
-.preview-sheet-header > :last-child { justify-self: end; }
-.preview-sheet-header > :first-child { justify-self: start; }
-.preview-sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
-.preview-sheet-icon { display: flex; align-items: center; justify-content: center; width: 25px; height: 25px; flex: none; font-size: 25px; color: var(--card-icon-color); }
-@keyframes preview-sheet-fade { from { opacity: 0; } }
-@keyframes preview-sheet-rise { from { transform: translateY(100%); } }
-@media (prefers-reduced-motion: reduce) { .preview-sheet, .preview-sheet-scrim { animation: none; } }
+/* Sanity UI centres a dialog in the window; on a phone this one sits by the bar, clear of it. */
+.preview-sheet.preview-sheet { align-items: flex-end; }
+.preview-sheet[data-bar="bottom"] { bottom: ${PREVIEW_BAR_HEIGHT}px; }
+.preview-sheet[data-bar="top"] { top: ${PREVIEW_BAR_HEIGHT}px; }
+.preview-sheet > [data-ui="DialogCard"] { height: auto; max-height: min(100%, 560px); }
+/* The bar keeps its colours, but a tap on it only closes the dialog. */
+.preview-sheet-bar { position: fixed; left: 0; right: 0; height: ${PREVIEW_BAR_HEIGHT}px; z-index: 2000; }
 `
 
 type Screen = 'main' | 'markets' | 'share'
 
 const TITLES: Record<Screen, string> = {
-  main: 'View as',
+  main: 'Preview',
   markets: 'Change market',
   share: 'Share preview',
 }
 
-/** A row's icon box: a flag or an icon, at one width so the labels line up. */
-function RowIcon({children}: {children: ReactNode}) {
+function MarketCode({language, opens}: {language: PreviewBarLanguage; opens?: boolean}) {
   return (
-    <span className="preview-sheet-icon" aria-hidden>
-      {children}
-    </span>
-  )
-}
-
-function Flag({language}: {language: PreviewBarLanguage}) {
-  return <span style={{fontSize: 18, lineHeight: 1}}>{marketEmoji(language)}</span>
-}
-
-function RowContent({icon, text, end}: {icon: ReactNode; text: string; end?: ReactNode}) {
-  return (
-    <Flex align="center" gap={3}>
-      <RowIcon>{icon}</RowIcon>
-      <Box flex={1} style={{minWidth: 0}}>
-        <Text size={2} weight="medium" textOverflow="ellipsis">
-          {text}
-        </Text>
-      </Box>
-      {end}
+    <Flex align="center" gap={2}>
+      <Text size={1} muted>
+        {languageCode(language)}
+      </Text>
+      {opens && chevron}
     </Flex>
   )
 }
 
-function Row({
-  onClick,
-  disabled,
-  current,
-  ...content
-}: {
-  icon: ReactNode
-  text: string
-  end?: ReactNode
-  onClick: () => void
-  disabled?: boolean
-  current?: boolean
-}) {
-  return (
-    <Button
-      mode="bleed"
-      width="fill"
-      paddingX={2}
-      paddingY={3}
-      style={{textAlign: 'left'}}
-      disabled={disabled}
-      aria-current={current || undefined}
-      onClick={onClick}
-    >
-      <RowContent {...content} />
-    </Button>
-  )
-}
-
+/** The mark of a menu item that opens more, as on Sanity UI's `MenuGroup`. */
 const chevron = (
-  <Text size={2} muted>
+  <Text size={1}>
     <ChevronRightIcon />
   </Text>
 )
@@ -140,167 +84,133 @@ export function PreviewSheet({
   const position = useContext(BarPositionContext)
   const [screen, setScreen] = useState<Screen>('main')
   const [filter, setFilter] = useState('')
-  const sheet = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
 
-  // Focus moves into the sheet, and back to what opened it afterwards.
+  // Focus goes back to what opened the dialog, and stays inside it when the screen changes.
   useEffect(() => {
     const opener = document.activeElement
     return () => {
       if (opener instanceof HTMLElement) opener.focus()
     }
   }, [])
-  useLayoutEffect(() => sheet.current?.focus({preventScroll: true}), [screen])
-
-  function back() {
+  function show(next: Screen) {
+    content.current?.focus({preventScroll: true})
     setFilter('')
-    setScreen('main')
+    setScreen(next)
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      if (screen === 'main') onClose()
-      else back()
-      return
-    }
-    if (event.key !== 'Tab' || !sheet.current) return
-    const items = [
-      ...sheet.current.querySelectorAll<HTMLElement>('a[href], button, input, [tabindex="0"]'),
-    ].filter((item) => !item.matches(':disabled') && item.offsetParent !== null)
-    const first = items[0]
-    const last = items[items.length - 1]
-    const active = document.activeElement
-    if (event.shiftKey ? active === first || active === sheet.current : active === last) {
-      event.preventDefault()
-      ;(event.shiftKey ? last : first)?.focus()
-    }
-  }
-
-  const title = screen === 'main' && !markets ? 'Preview' : TITLES[screen]
   const visible = markets?.languages.filter((language) => marketMatches(language, filter)) ?? []
+
+  const header =
+    screen === 'main' ? (
+      TITLES.main
+    ) : (
+      <Flex align="center" gap={3}>
+        {/* Pulled out of the header's text line, so the title keeps its height. */}
+        <Box flex="none" style={{margin: -8}}>
+          <Button
+            mode="bleed"
+            padding={2}
+            icon={ArrowLeftIcon}
+            aria-label="Back"
+            onClick={() => show('main')}
+          />
+        </Box>
+        <span>{TITLES[screen]}</span>
+      </Flex>
+    )
 
   return (
     <>
-      <div className="preview-sheet-scrim" onClick={onClose} />
-      <Card
-        ref={sheet}
-        tone="default"
+      <div className="preview-sheet-bar" style={{[position]: 0}} onClick={onClose} />
+      <Dialog
+        id="preview-bar-sheet"
         className="preview-sheet"
-        role="dialog"
-        aria-modal
-        aria-label={title}
-        tabIndex={-1}
-        // Above a bottom bar; under a top one, down to the window's edge.
-        style={{bottom: position === 'bottom' ? PREVIEW_BAR_HEIGHT : 0}}
-        onKeyDown={onKeyDown}
+        data-bar={position}
+        header={header}
+        width={1}
+        animate
+        zOffset={2000}
+        contentRef={content}
+        onClose={onClose}
+        onClickOutside={onClose}
       >
-        <div className="preview-sheet-header">
-          {screen === 'main' ? (
-            <span />
-          ) : (
-            <Button mode="bleed" padding={2} icon={ChevronLeftIcon} text="Back" onClick={back} />
-          )}
-          <Text size={2} weight="semibold" as="h2">
-            {title}
-          </Text>
-          <Button mode="bleed" padding={2} icon={CloseIcon} aria-label="Close" onClick={onClose} />
-        </div>
-
-        {screen === 'markets' && markets && markets.languages.length > MARKET_SEARCH_THRESHOLD && (
-          <Box paddingX={3} paddingBottom={2} flex="none">
-            <TextInput
-              // 16px: iOS zooms the page into any smaller field
-              fontSize={[2]}
-              style={{fontSize: 16}}
-              radius={2}
-              icon={SearchIcon}
-              placeholder="Find a market"
-              aria-label="Find a market"
-              value={filter}
-              onChange={(event) => setFilter(event.currentTarget.value)}
+        {screen === 'main' && (
+          <Menu padding={1} shouldFocus={null}>
+            {markets && (
+              <StudioMenuItem
+                emoji={marketEmoji(markets.shown)}
+                text={marketName(markets.shown)}
+                after={<MarketCode language={markets.shown} opens />}
+                onClick={() => show('markets')}
+              />
+            )}
+            {markets && <MenuDivider />}
+            {share && (
+              <StudioMenuItem
+                icon={ShareIcon}
+                text="Share preview"
+                after={chevron}
+                onClick={() => show('share')}
+              />
+            )}
+            <StudioMenuItem icon={EyeClosedIcon} text="Hide bar" onClick={onHide} />
+            <StudioMenuItem
+              icon={LeaveIcon}
+              text="Exit preview"
+              disabled={exiting}
+              onClick={onExit}
             />
-          </Box>
+          </Menu>
         )}
 
-        <div className="preview-sheet-body">
-          {screen === 'main' && (
-            <>
-              {markets && (
-                <>
-                  <Row
-                    icon={<Flag language={markets.shown} />}
-                    text={marketName(markets.shown)}
-                    end={chevron}
-                    onClick={() => setScreen('markets')}
+        {screen === 'markets' && markets && (
+          <>
+            {markets.languages.length > MARKET_SEARCH_THRESHOLD && (
+              <Box
+                padding={2}
+                paddingTop={1}
+                style={{borderBottom: '1px solid var(--card-border-color)'}}
+              >
+                <TextInput
+                  fontSize={1}
+                  radius={2}
+                  icon={SearchIcon}
+                  placeholder="Find a market"
+                  aria-label="Find a market"
+                  value={filter}
+                  onChange={(event) => setFilter(event.currentTarget.value)}
+                />
+              </Box>
+            )}
+            {visible.length > 0 ? (
+              <Menu padding={1} shouldFocus={null}>
+                {visible.map((language) => (
+                  <StudioMenuItem
+                    key={language.id}
+                    emoji={marketEmoji(language)}
+                    text={marketName(language)}
+                    after={<MarketCode language={language} />}
+                    selected={language.id === markets.shown.id}
+                    onClick={() => {
+                      markets.select(language)
+                      onClose()
+                    }}
                   />
-                  {/* Each market has one language, so this is a label. */}
-                  <Box paddingX={2} paddingY={3}>
-                    <RowContent icon={<TranslateIcon />} text={markets.shown.title} />
-                  </Box>
-                  <Box paddingX={2} paddingY={2}>
-                    <div style={{borderTop: '1px solid var(--card-border-color)'}} />
-                  </Box>
-                  <Box paddingX={2} paddingTop={3} paddingBottom={2}>
-                    <Text size={1} weight="semibold" muted as="h3">
-                      Actions
-                    </Text>
-                  </Box>
-                </>
-              )}
-              {share && (
-                <Row
-                  icon={<ShareIcon />}
-                  text="Share preview"
-                  end={chevron}
-                  onClick={() => setScreen('share')}
-                />
-              )}
-              <Row icon={<EyeClosedIcon />} text="Hide bar" onClick={onHide} />
-              <Row icon={<LeaveIcon />} text="Exit preview" disabled={exiting} onClick={onExit} />
-            </>
-          )}
+                ))}
+              </Menu>
+            ) : (
+              <Box padding={4}>
+                <Text size={1} muted>
+                  No markets match
+                </Text>
+              </Box>
+            )}
+          </>
+        )}
 
-          {screen === 'markets' &&
-            markets &&
-            visible.map((language) => {
-              const current = language.id === markets.shown.id
-              return (
-                <Row
-                  key={language.id}
-                  icon={<Flag language={language} />}
-                  text={marketName(language)}
-                  current={current}
-                  end={
-                    <Flex align="center" gap={3}>
-                      {current && (
-                        <Text size={2}>
-                          <CheckmarkIcon />
-                        </Text>
-                      )}
-                      <Text size={1} muted>
-                        {languageCode(language)}
-                      </Text>
-                    </Flex>
-                  }
-                  onClick={() => {
-                    markets.select(language)
-                    onClose()
-                  }}
-                />
-              )
-            })}
-          {screen === 'markets' && visible.length === 0 && (
-            <Box padding={3}>
-              <Text size={1} muted>
-                No markets match
-              </Text>
-            </Box>
-          )}
-
-          {/* Sanity UI's Menu reads the layer it is in; outside a popover it has none. */}
-          {screen === 'share' && <Layer>{share}</Layer>}
-        </div>
-      </Card>
+        {screen === 'share' && share}
+      </Dialog>
     </>
   )
 }

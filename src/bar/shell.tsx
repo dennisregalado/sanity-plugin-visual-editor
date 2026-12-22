@@ -73,9 +73,14 @@ export const SHARED_BAR_CSS = `
 .preview-bar-start { display: flex; align-items: center; gap: 4px; flex: none; }
 .preview-bar-center { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .preview-bar-end { display: flex; align-items: center; gap: 4px; flex: none; }
-/* Phones: the perspective pill gives way before the buttons do. */
+/* A pill that is one button: its chevron's hit area is the whole pill. */
+.preview-bar-market button.preview-bar-pill-button, .preview-bar-market button.preview-bar-pill-button:hover { position: static; cursor: pointer; }
+.preview-bar-pill-button::after { content: ''; position: absolute; inset: -4px; border-radius: 9999px; }
+/* Phones: the perspective pill gives way before the buttons do, its title ending in an ellipsis. */
 .preview-bar-compact .preview-bar-perspective { flex: 0 1 auto !important; min-width: 0; }
-.preview-bar-compact .preview-bar-perspective > :nth-child(2) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.preview-bar-compact .preview-bar-perspective > :nth-child(2) { flex: 0 1 auto; width: auto !important; min-width: 0; overflow: hidden; }
+.preview-bar-compact .preview-bar-perspective > :nth-child(2) > div > span { max-width: 100%; }
+.preview-bar-compact .preview-bar-perspective > :nth-child(2) > div > span > * { max-width: 100% !important; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-corner { background-color: transparent; }
 ::-webkit-scrollbar-thumb { background-clip: content-box; background-color: var(--card-border-color); border: 4px solid transparent; }

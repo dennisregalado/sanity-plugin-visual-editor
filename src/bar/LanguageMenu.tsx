@@ -145,29 +145,41 @@ export function useMarketSwitch({
   }
 }
 
-/** The phone bar's one market control: the market's flag and the page's language, `🇺🇸 | EN`. */
+/**
+ * The phone bar's one market control: the market pill with the page's language for its label
+ * (`🇺🇸 EN ⌄`), all of it one button.
+ */
 export function CompactMarketButton({
   language,
   ...props
 }: {language: PreviewBarLanguage} & Omit<ComponentProps<typeof Button>, 'as'>) {
   return (
-    <Button
-      mode="ghost"
-      padding={2}
-      aria-label={`Market: ${marketName(language)}, language: ${language.title}`}
-      {...props}
+    <Card
+      border
+      radius="full"
+      tone="inherit"
+      flex="none"
+      className="preview-bar-market"
+      style={PILL_STYLE}
     >
-      <Flex align="center" gap={2}>
-        <Emoji>{marketEmoji(language)}</Emoji>
-        <span
-          aria-hidden
-          style={{width: 1, alignSelf: 'stretch', background: 'var(--card-border-color)'}}
-        />
-        <Text size={1} weight="medium">
+      <span className="preview-bar-avatar" aria-hidden>
+        {marketEmoji(language)}
+      </span>
+      <Box padding={2} style={{userSelect: 'none'}} aria-hidden>
+        <Text size={1} weight="medium" as="div">
           {languageCode(language)}
         </Text>
-      </Flex>
-    </Button>
+      </Box>
+      <Button
+        className="preview-bar-pill-button"
+        mode="bleed"
+        padding={2}
+        radius="full"
+        iconRight={ChevronDownIcon}
+        aria-label={`Market: ${marketName(language)}, language: ${language.title}`}
+        {...props}
+      />
+    </Card>
   )
 }
 
@@ -201,7 +213,7 @@ export function LanguageMenu({
   onNavigate: (href: string) => void
   onOpenChange: (open: boolean) => void
   onHoverChange: (hovered: boolean) => void
-  /** On a phone: one `🇺🇸 | EN` button in place of the pill and the language label. */
+  /** On a phone: one `🇺🇸 EN ⌄` pill in place of the pill and the language label. */
   compact?: boolean
 }) {
   const place = useBarPlacement()

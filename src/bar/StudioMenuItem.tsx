@@ -3,10 +3,12 @@
 // `paddingRight={1}` box, `gap={2}`, then the title (size 1, medium, `--card-fg-color`).
 import {Box, Flex, Text} from '@sanity/ui'
 import {MenuItem} from '@sanity/ui/menu'
-import type {ComponentType} from 'react'
+import type {ComponentType, ReactNode} from 'react'
 
 type Props = {
-  icon: ComponentType
+  /** The item's icon, or `emoji` (a market's flag) in the same box. */
+  icon?: ComponentType
+  emoji?: string
   text: string
   /** Renders a link opened in a new tab. */
   href?: string
@@ -14,15 +16,19 @@ type Props = {
   disabled?: boolean
   /** The current choice in a menu of options (the Studio's selected menu item). */
   selected?: boolean
+  /** At the item's end: a code, or the chevron of an item that opens more. */
+  after?: ReactNode
 }
 
 export function StudioMenuItem({
   icon: IconComponent,
+  emoji,
   text,
   href,
   onClick,
   disabled,
   selected,
+  after,
 }: Props) {
   const content = (
     <Flex align="center" gap={2}>
@@ -36,7 +42,21 @@ export function StudioMenuItem({
             color: 'var(--card-icon-color)',
           }}
         >
-          <IconComponent />
+          {IconComponent && <IconComponent />}
+          {emoji && (
+            <span
+              aria-hidden
+              style={{
+                width: 25,
+                height: 25,
+                fontSize: 15,
+                lineHeight: '25px',
+                textAlign: 'center',
+              }}
+            >
+              {emoji}
+            </span>
+          )}
         </span>
       </Box>
       <Flex direction="column" flex={1} style={{minWidth: 0}}>
@@ -49,6 +69,7 @@ export function StudioMenuItem({
           {text}
         </Text>
       </Flex>
+      {after}
     </Flex>
   )
   if (href) {
